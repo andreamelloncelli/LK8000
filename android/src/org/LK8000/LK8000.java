@@ -43,6 +43,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.net.wifi.WifiManager;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
@@ -73,12 +74,15 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.TimeZone;
 
+import android.provider.Settings;
+
 public class LK8000 extends Activity {
   private static final String TAG = "LK8000";
 
   private static NativeView nativeView;
 
   PowerManager.WakeLock wakeLock;
+  WifiManager.MulticastLock multicastLock;
 
   BatteryReceiver batteryReceiver;
   private ClipboardManager clipboard;
@@ -129,6 +133,20 @@ public class LK8000 extends Activity {
 
     setHasKeyboard(hasKeyboard());
 
+    final String androidId = Settings.Secure.getString(
+            getContentResolver(),
+            Settings.Secure.ANDROID_ID);
+    if(androidId != null) {
+      try {
+        setUniqueDeviceId(Long.parseUnsignedLong(androidId, 16));
+      } catch (NumberFormatException e) {
+        Log.w(TAG, "Invalid ANDROID_ID format: " + androidId, e);
+        setUniqueDeviceId(0);
+      }
+    }
+    else {
+      setUniqueDeviceId(0); // error, check before use...
+    }
     NetUtil.initialise(this);
     InternalGPS.Initialize();
     NonGPSSensors.Initialize();
@@ -331,6 +349,11 @@ public class LK8000 extends Activity {
 
     // Activate the WakeLock
     wakeLock.acquire();
+
+    // Create (but don't acquire yet) a MulticastLock for UDP broadcast reception
+    WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+    multicastLock = wm.createMulticastLock("LK8000:multicast");
+    multicastLock.setReferenceCounted(true);
   }
 
   @Override protected void onPause() {
@@ -386,6 +409,14 @@ public class LK8000 extends Activity {
     if (nativeView != null) {
       nativeView.exitApp();
       nativeView = null;
+    }
+
+    // Release the MulticastLock if still held
+    if (multicastLock != null) {
+      if (multicastLock.isHeld()) {
+        multicastLock.release();
+      }
+      multicastLock = null;
     }
 
     // Release the WakeLock instance to re-enable screen timeouts
@@ -455,7 +486,23 @@ public class LK8000 extends Activity {
 
   private native void setKeyboardModelType(String name);
 
+  private native void setUniqueDeviceId(long id);
+
   private native void setHasKeyboard(boolean b);
+
+  /** Acquire the WiFi multicast lock (called from native when a UDP port opens). */
+  public void acquireMulticastLock() {
+    if (multicastLock != null) {
+      multicastLock.acquire();
+    }
+  }
+
+  /** Release the WiFi multicast lock (called from native when a UDP port closes). */
+  public void releaseMulticastLock() {
+    if (multicastLock != null && multicastLock.isHeld()) {
+      multicastLock.release();
+    }
+  }
 
   /**
    * permissions request code
@@ -612,5 +659,17 @@ public class LK8000 extends Activity {
     	e.printStackTrace();
     }
     return null;
+  }
+
+  void setClipboardText(String text) {
+    try {
+      if (clipboard != null) {
+        ClipData clip = ClipData.newPlainText(null, text);
+        clipboard.setPrimaryClip(clip);
+      }
+    }
+    catch(Exception e) {
+    	e.printStackTrace();
+    }
   }
 }

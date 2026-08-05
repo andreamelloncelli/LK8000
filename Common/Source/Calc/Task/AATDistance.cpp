@@ -33,7 +33,7 @@ void AATDistance::AddPoint(const GeoPoint& position, int taskwaypoint) {
     return;
   }
 
-  const std::lock_guard<Mutex> lock(CritSec_TaskData);
+  const std::lock_guard lock(CritSec_TaskData);
   if (gTaskType != task_type_t::AAT) {
     return;  // nothing else to do for non-AAT tasks
   }
@@ -41,12 +41,22 @@ void AATDistance::AddPoint(const GeoPoint& position, int taskwaypoint) {
   aat_data& data = aat_datas[taskwaypoint];
   bool was_entered = std::exchange(data.has_entered, true);
 
+  if (taskwaypoint == 0) {
+    if (data.points.empty()) {
+      data.points.push_back({position, 0.});
+    } else {
+      data.points.front() = {position, 0.};
+    }
+    data.best = 0;
+    return;
+  }
+
   if (data.points.size() >= MAXNUM_AATDISTANCE) {
     ThinData(taskwaypoint);
   }
 
-  bool add_point = data.points.empty();
-  if (!add_point && data.points.size() > 1) {
+  bool add_point = data.points.size() <= 1;
+  if (!add_point) {
     const GeoPoint& p = std::next(data.points.rbegin(), 1)->position;
     double d = p.Distance(position);
     add_point = (d >= data.distancethreshold);
@@ -348,12 +358,12 @@ JMW
 
 
 double AATDistance::DistanceCovered(const GeoPoint& position) {
-  const std::lock_guard<Mutex> lock(CritSec_TaskData);
+  const std::lock_guard lock(CritSec_TaskData);
   return DistanceCovered_internal(position, false);
 }
 
 bool AATDistance::HasEntered(int taskwaypoint) const {
-  const std::lock_guard<Mutex> lock(CritSec_TaskData);
+  const std::lock_guard lock(CritSec_TaskData);
   return aat_datas[taskwaypoint].has_entered;
 }
 

@@ -15,7 +15,7 @@
 #include "Multimap.h"
 #include "../Draw/ScreenProjection.h"
 #include "NavFunctions.h"
-#include "ColorRamps.h"
+#include "Terrain/ColorRamps.h"
 #include "Kobo/Model.hpp"
 #include "Asset.hpp"
 #include <utility>
@@ -28,120 +28,6 @@
 #endif
 
 extern bool FastZoom;
-
-extern void rgb_lightness( uint8_t &r, uint8_t &g, uint8_t &b, float light);
-
-namespace {
-
-COLORRAMP tshadow;
-COLORRAMP thighlight;
-
-const COLORRAMP (*lastColorRamp)[NUM_COLOR_RAMP_LEVELS] = nullptr;
-
-#ifdef GREYSCALE
-
-Luminosity8 terrain_lightness( const Luminosity8& color, double lightness) {
-  if(lightness == 1.0) {
-    return color;
-  }
-  return {static_cast<uint8_t >(std::min<uint32_t>(color.GetLuminosity() * lightness, 255)) };
-}
-
-#else
-
-RGB8Color terrain_lightness( const RGB8Color& color, float lightness) {
-  if(lightness == 1.0F) {
-    return color;
-  }
-
-  uint8_t r = color.Red();
-  uint8_t g = color.Green();
-  uint8_t b = color.Blue();
-  rgb_lightness(r, g, b, lightness);
-  
-  return { r, g, b };
-}
-
-#endif
-
-template<typename T>
-constexpr bool is_power_of_two(T v) {
-  static_assert(std::is_integral<T>::value, "is_power_of_two : T must be integral");
-  return v && ((v & (v - 1)) == 0);
-}
-
-template<uint32_t level>
-static uint8_t linear_interpolation(uint8_t a, uint8_t b, uint32_t f) {
-  static_assert(is_power_of_two(level), "linear_interpolation : level must be power of 2");
-  const uint32_t of = level - f;
-
-  return (f * b + of * a) / level;
-}
-
-template<uint32_t level>
-static RGB8Color linear_interpolation(const RGB8Color& a, const RGB8Color& b, uint32_t f) {
-  return {
-    linear_interpolation<level>(a.Red(), b.Red(), f),
-    linear_interpolation<level>(a.Green(), b.Green(), f),
-    linear_interpolation<level>(a.Blue(), b.Blue(), f)
-  };
-}
-
-template<uint32_t level>
-static Luminosity8 linear_interpolation(const Luminosity8& a, const Luminosity8& b, unsigned f) {
-  return  linear_interpolation<level>(a.GetLuminosity(), b.GetLuminosity(), f);
-}
-
-static TerrainColor ColorRampLookup(const int16_t h, const COLORRAMP(&ramp_colors)[NUM_COLOR_RAMP_LEVELS]) {
-
-  constexpr uint32_t interp_level = 1<<16;
-
-  const auto begin = std::begin(ramp_colors);
-  const auto end = std::end(ramp_colors);
-
-  TerrainColor color;
-
-  // find first value with height > h
-  auto it = std::upper_bound(begin, end, h, [](int16_t height, const COLORRAMP& v){
-    return height < v.height;
-  });
-
-  if(it != begin) { 
-    auto prev = std::prev(it);
-    if(it != end && it->height != prev->height) {
-      // interpolate color
-      const uint32_t f = (h - prev->height) * interp_level / (it->height - prev->height);
-      color = linear_interpolation<interp_level>(prev->color, it->color, f);
-    } else {
-      color = prev->color; // last defined color or no need to interpolate
-    }
-  } else {
-    color = begin->color; // first defined color
-  }
-
-  return color;
-}
-
-template<class T>
-inline T TerrainShading(const int16_t illum, const T& color) {
-
-  constexpr uint32_t interp_level = 128;
-
-  if (illum < 0) {
-    // shadow to "tshadow.color"
-    const uint32_t x = std::min<uint32_t>(tshadow.height, -illum);
-    return linear_interpolation<interp_level>(color, tshadow.color, x);
-  } else if (illum > 0) {
-    // highlight "thighlight.color"
-    if (thighlight.height != 255) {
-      const uint32_t x = std::min<uint32_t>(thighlight.height, illum / 2);
-      return linear_interpolation<interp_level>(color, thighlight.color, x);
-    }
-  }
-  return color;
-}
-
-} // namespace
 
 // map scale is approximately 2 points on the grid
 // therefore, want one to one mapping if mapscale is 0.5
@@ -165,15 +51,18 @@ class TerrainRenderer {
     TerrainRenderer &operator=(TerrainRenderer &&) = delete; // disallowed
 public:
 
-    explicit TerrainRenderer(const RECT& rc) {
-        TestLog(_T(".... Init TerrainRenderer area LTRB (%d,%d,%d,%d)"), (int)rc.left, (int)rc.top, (int)rc.right, (int)rc.bottom);
+    explicit TerrainRenderer(const RECT& rect) : _size(PixelRect(rect).GetSize()) {
+        TestLog(_T(".... Init TerrainRenderer area LTRB (%d,%d,%d,%d)"),
+                    (int)rect.left, (int)rect.top, (int)rect.right, (int)rect.bottom);
 
         static bool error = false;
         // This will not disable terrain! So we shall get calling here again, but no problem.
-        if (rc.right < 1 || rc.bottom < 1) {
+        if (_size.cx < 1 || _size.cy < 1) {
             if(!error) {
                 // log error only once
-                StartupStore(_T(". CRITICAL PROBLEM, cannot render terrain. rcright=%d rcbottom=%d%s"),rc.right,rc.bottom,NEWLINE);
+                StartupStore(
+                    _T(". CRITICAL PROBLEM, cannot render terrain. size=(%d,%d)"),
+                    static_cast<int>(_size.cx), static_cast<int>(_size.cy));
             }
             error = true;
             LKASSERT(0); // THIS WILL NOT POP UP A DIALOG ERROR!
@@ -196,8 +85,8 @@ public:
         */
         try {
 
-            const int res_x = iround((rc.right - rc.left) / dtquant);
-            const int res_y = iround((rc.bottom - rc.top) / dtquant);
+            const int res_x = iround(_size.cx / dtquant);
+            const int res_y = iround(_size.cy / dtquant);
 
             screen_buffer = std::make_unique<CSTScreenBuffer>(res_x, res_y);
 
@@ -243,8 +132,13 @@ public:
         return auto_brightness;
     }
 
+    const PixelSize& GetSize() const {
+        return _size;
+    }
+
 private:
     bool _dirty = true; // indicate screen_buffer is up-to-date
+    const PixelSize _size;
 
     unsigned int dtquant;
     unsigned int epx; // step size used for slope calculations
@@ -262,7 +156,8 @@ private:
 
     BGRColor color_table[128][256] = {};
 
-    const COLORRAMP (*color_ramp)[NUM_COLOR_RAMP_LEVELS] = {};
+    const TerrainColorRamp* lastColorRamp = nullptr;
+
 
     unsigned last_height_scale;
     double last_terrain_whiteness;
@@ -290,7 +185,7 @@ public:
             return false;
         }
 
-        return (Shading && terrain_doshading[TerrainRamp]);
+        return (Shading && TerrainColorRamps::at(TerrainRamp).doShading);
     }
 
     /**
@@ -300,7 +195,7 @@ public:
     void Height(const RasterPoint& offset, const ScreenProjection& _Proj) {
         assert(height_buffer && height_buffer->GetBuffer());
 
-        const std::lock_guard<Mutex> lock(RasterTerrain::mutex);
+        const std::lock_guard lock(RasterTerrain::mutex);
 
         RasterMap* DisplayMap = RasterTerrain::TerrainMap.get();
         assert(DisplayMap && DisplayMap->isMapLoaded());
@@ -434,7 +329,7 @@ public:
         height_min = _height_min;
         height_max = _height_max;
 
-        if (!terrain_minalt[TerrainRamp]) {
+        if (!TerrainColorRamps::at(TerrainRamp).useMinAlt) {
           // if ColorRamp is not relative to min height of visible terrain, we only use negative height_min.
           height_min = std::min<int16_t>(0, height_min);
         }
@@ -835,27 +730,29 @@ private:
      *  - first is for 16bit Color ( android, openvario ... )
      *  - second is for 8bit Color ( Kobo )
      */
-    template<typename Color_t>
-    std::enable_if_t<(sizeof(Color_t) == sizeof(int16_t))>
-    drawIsoLinePixel(Color_t *pixel_src, int16x8_t height, uint16x8_t mask) const {
+    template <typename Color_t>
+        requires (sizeof(Color_t) == sizeof(int16_t))
+    void drawIsoLinePixel(Color_t* pixel_src, int16x8_t height,
+                          uint16x8_t mask) const {
       uint16x8_t line_color = GetIsoLineColor<uint16x8_t>(height);
       uint16_t* screen_ptr = reinterpret_cast<uint16_t*>(pixel_src);
       uint16x8_t mask_line = vmvnq_u16(mask);
       uint16x8_t pixel = vld1q_u16(screen_ptr);
-      pixel = (pixel&mask) | (line_color&mask_line);
+      pixel = (pixel & mask) | (line_color & mask_line);
       vst1q_u16(screen_ptr, pixel);
     }
 
-    template<typename Color_t>
-    std::enable_if_t<(sizeof(Color_t) == sizeof(int8_t))>
-    drawIsoLinePixel(Color_t *pixel_src, int16x8_t height, uint16x8_t mask) const {
-        uint8x8_t line_color = GetIsoLineColor<uint8x8_t>(height);
-        uint8_t* screen_ptr = reinterpret_cast<uint8_t*>(pixel_src);
-        uint8x8_t mask_color = vmovn_u16(mask);
-        uint8x8_t mask_line = vmvn_u8(mask_color);
-        uint8x8_t pixel = vld1_u8(screen_ptr);
-        pixel = (pixel&mask_color) | (line_color&mask_line);
-        vst1_u8(screen_ptr, pixel);
+    template <typename Color_t>
+        requires (sizeof(Color_t) == sizeof(int8_t))
+    void drawIsoLinePixel(Color_t* pixel_src, int16x8_t height,
+                          uint16x8_t mask) const {
+      uint8x8_t line_color = GetIsoLineColor<uint8x8_t>(height);
+      uint8_t* screen_ptr = reinterpret_cast<uint8_t*>(pixel_src);
+      uint8x8_t mask_color = vmovn_u16(mask);
+      uint8x8_t mask_line = vmvn_u8(mask_color);
+      uint8x8_t pixel = vld1_u8(screen_ptr);
+      pixel = (pixel & mask_color) | (line_color & mask_line);
+      vst1_u8(screen_ptr, pixel);
     }
 #endif
 
@@ -994,8 +891,9 @@ private:
 
 public:
     void ColorTable() {
-        color_ramp = &terrain_colors[TerrainRamp];
-        if (color_ramp == lastColorRamp &&
+        auto& terrain_ramp = TerrainColorRamps::at(TerrainRamp);
+
+        if (&terrain_ramp == lastColorRamp &&
                 height_scale == last_height_scale &&
                 last_terrain_whiteness == TerrainWhiteness &&
                 last_realscale == MapWindow::zoom.RealScale())
@@ -1004,7 +902,7 @@ public:
             return;
         }
 
-        lastColorRamp = color_ramp;
+        lastColorRamp = &terrain_ramp;
         last_height_scale = height_scale;
         last_terrain_whiteness = TerrainWhiteness;
         last_realscale = MapWindow::zoom.RealScale();
@@ -1037,14 +935,22 @@ public:
 
         for (int h = 0; h < 256; h++) {
 
-            const TerrainColor height_color = ColorRampLookup(h << height_scale, *color_ramp);
+            const TerrainColor height_color = ColorRampLookup(h << height_scale, terrain_ramp);
 
             for (int mag = -64; mag < 64; mag++) {
                 // i=255 means TERRAIN_INVALID. Water is colored in Slope
                 if (h == 255) {
                     SetColor(h, mag, GetInvalidColor());
                 } else {
-                    SetColor(h, mag, BGRColor(terrain_lightness(TerrainShading(mag * auto_contrast / 128, height_color),TerrainWhiteness)) );
+                    const height_color_t& tshadow = terrain_ramp.shadow;
+                    const height_color_t& thighlight = terrain_ramp.highlight;
+
+                    SetColor(h, mag,
+                            BGRColor(terrain_lightness(
+                                TerrainShading(tshadow, thighlight,
+                                               mag * auto_contrast / 128,
+                                               height_color),
+                                TerrainWhiteness)));
                 }
             }
         }
@@ -1107,28 +1013,22 @@ bool UpToDate(short TerrainContrast, short TerrainBrightness, short TerrainRamp,
 /**
  * Require LockTerrainDataGraphics() everytime !
  */
-bool DrawTerrain(LKSurface& Surface, const RECT& rc, const ScreenProjection& _Proj,
-        const double sunazimuth, const double sunelevation) {
-    (void) sunelevation; // TODO feature: sun-based rendering option
+bool DrawTerrain(LKSurface& Surface, const RECT& rc,
+                 const ScreenProjection& _Proj,
+                 double sunazimuth, double sunelevation)
+{
+    // TODO feature: sun-based rendering option
 
     if (!RasterTerrain::isTerrainLoaded()) {
         return false;
     }
 
-    static RECT oldrc = {};
-
-    if (PixelRect(rc) != PixelRect(oldrc)) {
-        // Resolution has changed, probably PAN mode on with bottombar full opaque
-        // We paint full screen, so we resize it.
-        trenderer = nullptr;
-    }
-
     try {
-        if (!trenderer) {
-            oldrc = rc;
+        if (!trenderer || trenderer->GetSize() != PixelRect(rc).GetSize()) {
             trenderer = std::make_unique<TerrainRenderer>(rc);
         }
     } catch(std::exception& e) {
+        trenderer = nullptr;
         return false;
     }
 
@@ -1140,8 +1040,6 @@ bool DrawTerrain(LKSurface& Surface, const RECT& rc, const ScreenProjection& _Pr
 
         // load terrain shading parameters
         // Make them instead dynamically calculated based on previous average terrain illumination
-        tshadow = terrain_shadow[TerrainRamp];
-        thighlight = terrain_highlight[TerrainRamp];
 
         // step 0: fill height buffer
         trenderer->Height({rc.left, rc.top}, _Proj);
@@ -1182,32 +1080,3 @@ bool DrawTerrain(LKSurface& Surface, const RECT& rc, const ScreenProjection& _Pr
 void CloseTerrainRenderer() {
     trenderer = nullptr;
 }
-
-
-#ifndef DOCTEST_CONFIG_DISABLE
-#include <doctest/doctest.h>
-
-// check if ramp_colors is valid (height sorted).
-static
-bool IsValidColorRamp(const COLORRAMP(&ramp_colors)[NUM_COLOR_RAMP_LEVELS]) {
-
-    const auto begin = std::begin(ramp_colors);
-    const auto end = std::end(ramp_colors);
-
-    return std::is_sorted(begin, end, [](const COLORRAMP& a, const COLORRAMP& b) {
-        return a.height < b.height;
-    });
-}
-
-TEST_SUITE("Terrain renderer") {
-	TEST_CASE("color ramp") {
-        SUBCASE("ramp height sorted") {
-
-            for (const auto& ramp : terrain_colors) {
-                CHECK(IsValidColorRamp(ramp));
-            }
-        }
-    }
-}
-
-#endif

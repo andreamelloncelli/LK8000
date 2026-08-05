@@ -98,7 +98,7 @@
 
 #define LKFORK		"LK8000"
 #define LKVERSION	"7"
-#define LKRELEASE	"5.4"
+#define LKRELEASE	"6.6"
 
 #define LKDATADIR	"LK8000"
 #define LKPROFILE	"DEFAULT_PROFILE.prf"
@@ -262,9 +262,6 @@
 
 // Number of background colors available in MapWindow.h for NON-terrain maps
 #define LKMAXBACKGROUNDS        10
-
-// Number of color ramp available for draw terrain
-#define NUMRAMPS        18
 
 // Task format version
 #define LKTASKVERSION	'4'

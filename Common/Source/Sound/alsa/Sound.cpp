@@ -332,7 +332,7 @@ private:
     while (true) {
       std::optional<sound_item> sound;
       {
-        std::unique_lock<Mutex> lock(queue_mtx);
+        std::unique_lock lock(queue_mtx);
         // wait for stop or sound
         queue_cv.wait(lock, [&]() {
           return thread_stop || queue;
@@ -359,6 +359,10 @@ void PlayResource(const TCHAR* lpName) {
   if (!lpName || !EnableSoundModes || !pcm_handle) {
     return;
   }
+
+  // check if resource exists, assert if not
+  assert(!GetNamedResource(lpName).IsNull());
+
   thread_sound.Queue(sound_type::ressource, lpName);
 }
 

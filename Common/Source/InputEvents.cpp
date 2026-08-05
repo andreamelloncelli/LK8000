@@ -47,6 +47,7 @@
 #include <regex>
 #include <vector>
 #include <charconv>
+#include "MapDraw/Terrain/ColorRamps.h"
 
 using std::string_view_literals::operator""sv;
 
@@ -115,12 +116,12 @@ class InputEventQueue {
   InputEventQueue& operator=(const InputEventQueue&) = delete;
 
   void push(event_t&& event) {
-    const std::lock_guard<Mutex> lock(_mtx);
+    const std::lock_guard lock(_mtx);
     _queue.emplace_back(std::move(event));
   }
 
   bool pop(event_t& event) {
-    const std::lock_guard<Mutex> lock(_mtx);
+    const std::lock_guard lock(_mtx);
     if (_queue.empty()) {
       return false;
     }
@@ -131,7 +132,7 @@ class InputEventQueue {
   }
 
   void clear() {
-    const std::lock_guard<Mutex> lock(_mtx);
+    const std::lock_guard lock(_mtx);
     _queue.clear();
   }
 
@@ -1921,21 +1922,27 @@ void InputEvents::eventService(const TCHAR *misc) {
   }
 
   if (_tcscmp(misc, TEXT("TERRCOL")) == 0) {
-	if (TerrainRamp+1>=NUMRAMPS)
-		TerrainRamp=0;  // 15 = NUMRAMPS -1
-	else
-		++TerrainRamp;
-	MapWindow::RefreshMap();
-	return;
+    if (TerrainRamp + 1 >= TerrainColorRamps::size()) {
+      TerrainRamp = 0;  // wrap to first terrain ramp
+    }
+    else {
+      ++TerrainRamp;
+    }
+    MapWindow::RefreshMap();
+    return;
   }
   if (_tcscmp(misc, TEXT("TERRCOLBACK")) == 0) {
-	if (TerrainRamp-1<0)
-		TerrainRamp=NUMRAMPS-1;
-	else
-		--TerrainRamp;
-	MapWindow::RefreshMap();
-	return;
+    if (TerrainRamp < 1) {
+      // wrap to last terrain ramp
+      TerrainRamp = TerrainColorRamps::size() - 1;
+    }
+    else {
+      --TerrainRamp;
+    }
+    MapWindow::RefreshMap();
+    return;
   }
+
   if (_tcscmp(misc, TEXT("LOGBTXT")) == 0) {
 	dlgChecklistShowModal(1); // 1 for logbook TXT
 	return;
@@ -2444,7 +2451,26 @@ void InputEvents::eventProfileSave(const TCHAR *misc) {
 
 
 void InputEvents::eventBeep(const TCHAR *misc) {
-  PlayResource(misc); // 100221 FIX
+  switch (misc[0]) {
+  case '1':
+    LKSound(TEXT("LK_BEEP1.WAV"));
+    break;
+  case '2':
+    LKSound(TEXT("LK_BEEP2.WAV"));
+    break;
+  case '3':
+    LKSound(TEXT("LK_BEEP3.WAV"));
+    break;
+  case '4':
+    LKSound(TEXT("LK_BEEP4.WAV"));
+    break;
+  case '6':
+    LKSound(TEXT("LK_BEEP6.WAV"));
+    break;
+  case '9':
+    LKSound(TEXT("LK_BEEP9.WAV"));
+    break;
+  }
 }
 
 void SystemConfiguration(short mode);

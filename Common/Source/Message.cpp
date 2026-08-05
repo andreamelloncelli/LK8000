@@ -224,7 +224,10 @@ void Message::Render() {
 }
 
 void Message::AddMessage(unsigned tshow, int type, const TCHAR* Text) {
-    const std::lock_guard<Mutex> lock(CritSec_Messages);
+    if (Text) {
+        TestLog(_T("Message::AddMessage: %s"), Text);
+    }
+    const std::lock_guard lock(CritSec_Messages);
     if (!startTime.IsDefined()) {
         // too early ...
         return;

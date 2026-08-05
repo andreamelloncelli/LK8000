@@ -18,8 +18,11 @@ Java::TrivialClass LK8000Activity::cls;
 jmethodID LK8000Activity::check_permissions_method;
 jmethodID LK8000Activity::scan_qrcode_method;
 jmethodID LK8000Activity::share_file_method;
+jmethodID LK8000Activity::acquire_multicast_lock_method;
+jmethodID LK8000Activity::release_multicast_lock_method;
 jmethodID LK8000Activity::detect_keyboard_method;
 jmethodID LK8000Activity::get_clipboard_text_method;
+jmethodID LK8000Activity::set_clipboard_text_method;
 
 LK8000Activity* LK8000Activity::activity_instance = nullptr;
 
@@ -41,6 +44,15 @@ void LK8000Activity::Initialise(JNIEnv *env, jobject obj) {
   get_clipboard_text_method = env->GetMethodID(cls, "getClipboardText", "()Ljava/lang/String;");
   assert(get_clipboard_text_method);
 
+  set_clipboard_text_method = env->GetMethodID(cls, "setClipboardText", "(Ljava/lang/String;)V");
+  assert(set_clipboard_text_method);
+
+  acquire_multicast_lock_method = env->GetMethodID(cls, "acquireMulticastLock", "()V");
+  assert(acquire_multicast_lock_method);
+
+  release_multicast_lock_method = env->GetMethodID(cls, "releaseMulticastLock", "()V");
+  assert(release_multicast_lock_method);
+
   assert(activity_instance == nullptr); // memory leak;
   activity_instance = new LK8000Activity(env, obj);
 }
@@ -52,13 +64,13 @@ void LK8000Activity::Deinitialise(JNIEnv *env, jobject obj) {
 }
 
 void LK8000Activity::PermissionDenied() {
-  const std::lock_guard<Mutex> lock(permission_status_mutex);
+  const std::lock_guard lock(permission_status_mutex);
   permission_status = denied;
   event_queue->Push(Event(Event::NOP));
 }
 
 void LK8000Activity::PermissionGranted() {
-  const std::lock_guard<Mutex> lock(permission_status_mutex);
+  const std::lock_guard lock(permission_status_mutex);
   permission_status = granted;
   event_queue->Push(Event(Event::NOP));
 }
@@ -69,7 +81,7 @@ LK8000Activity::permission_t LK8000Activity::WaitPermission() {
     Event event;
     while (main_window->IsDefined() && loop.Get(event)) {
       loop.Dispatch(event);
-      const std::lock_guard<Mutex> lock(permission_status_mutex);
+      const std::lock_guard lock(permission_status_mutex);
       if(permission_status != unknown) {
           return permission_status;
       }
@@ -79,12 +91,12 @@ LK8000Activity::permission_t LK8000Activity::WaitPermission() {
 }
 
 LK8000Activity::permission_t LK8000Activity::GetPermission() {
-  const std::lock_guard<Mutex> lock(permission_status_mutex);
+  const std::lock_guard lock(permission_status_mutex);
   return permission_status;
 }
 
 void LK8000Activity::RequestPermission() {
-  const std::lock_guard<Mutex> lock(permission_status_mutex);
+  const std::lock_guard lock(permission_status_mutex);
   permission_status = unknown;
   Java::GetEnv()->CallVoidMethod(obj, check_permissions_method);
 }
@@ -113,6 +125,20 @@ std::string LK8000Activity::GetClipboardText() {
     clipbaord_text = Java::String::ToString(env, str);
   }
   return clipbaord_text;
+}
+
+void LK8000Activity::SetClipboardText(const std::string &text) {
+  JNIEnv *env = Java::GetEnv();
+  Java::String stringText(env, text.c_str());
+  env->CallVoidMethod(obj, set_clipboard_text_method, stringText.Get());
+}
+
+void LK8000Activity::AcquireMulticastLock() {
+  Java::GetEnv()->CallVoidMethod(obj, acquire_multicast_lock_method);
+}
+
+void LK8000Activity::ReleaseMulticastLock() {
+  Java::GetEnv()->CallVoidMethod(obj, release_multicast_lock_method);
 }
 
 
@@ -195,4 +221,10 @@ Java_org_LK8000_LK8000_setKeyboardModelType(JNIEnv *env, jobject thiz, jstring j
   if (ModelType::Set(name.c_str())) {
     DoStatusMessage((name + " " + MsgToken<199>()).c_str()); // "XXXX Connected"
   }
+}
+
+extern "C"
+JNIEXPORT void JNICALL
+Java_org_LK8000_LK8000_setUniqueDeviceId(JNIEnv *env, jobject thiz, jlong id) {
+  android_unique_device_id = EncodeDeviceId(static_cast<uint64_t>(id));
 }
