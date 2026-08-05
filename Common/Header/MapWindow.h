@@ -488,46 +488,46 @@ class MapWindow {
   static void AirspaceClear();
  
   static airspace_config AirspaceMode() {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     return aAirspaceMode;
   }
 
   template<typename... Args>
   static bool AirspaceModeDisplay(Args&&... args) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     return aAirspaceMode.Display(std::forward<Args>(args)...);
   }
   
   template<typename... Args>
   static bool AirspaceModeWarning(Args&&... args) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     return aAirspaceMode.Warning(std::forward<Args>(args)...);
   }
 
   static void AirspaceModeRotateSet(Airspace::Type type) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     aAirspaceMode.RotateSet(type);
   }
 
   static bool AirspaceModeLoadSettings(const std::string_view& key,
                                        const char* value) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     return aAirspaceMode.LoadSettings(key, value);
   }
 
   static void AirspaceModeSaveSettings(settings::writer& write_settings) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     aAirspaceMode.SaveSettings(write_settings);
   }
 
   static void AirspaceModeReset() {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     aAirspaceMode.Reset();
   }
 
   template<typename... Args>
   static std::optional<LKColor> AirspaceModeColor(Args&&... args) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     return aAirspaceMode.Color(std::forward<Args>(args)...);
   }
 
@@ -547,7 +547,7 @@ class MapWindow {
 
   template<typename... Args>
   static std::optional<size_t> AirspaceModePattern(Args&&... args) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     return aAirspaceMode.Pattern(std::forward<Args>(args)...);
   }
 
@@ -565,33 +565,33 @@ class MapWindow {
 
  private:
 
+  static BOOL Initialised;
   static bool GliderCenter;
   static PeriodClock timestamp_newdata;
   static bool LandableReachable;
 
  public:
 
-  // list of airspace colors
-  // DO NOT CHANGE THE ORDER OF COLORS, AS THEY ARE USED IN SETTINGS
-  constexpr static auto Colours = std::to_array<RGB8Color>({
-      {0xFF, 0x00, 0x00},  // Red
-      {0x00, 0xFF, 0x00},  // Green
-      {0x00, 0x00, 0xFF},  // Blue
-      {0xFF, 0xFF, 0x00},  // Yellow
-      {0xFF, 0x00, 0xFF},  // Magenta
-      {0x00, 0xFF, 0xFF},  // Cyan
-      {0x7F, 0x00, 0x00},  // Dark Red
-      {0x00, 0x7F, 0x00},  // Dark Green
-      {0x00, 0x00, 0x7F},  // Dark Blue
-      {0x7F, 0x7F, 0x00},  // Olive
-      {0x7F, 0x00, 0x7F},  // Purple
-      {0x00, 0x7F, 0x7F},  // Teal
-      {0xFF, 0xFF, 0xFF},  // White
-      {0xC0, 0xC0, 0xC0},  // Silver
-      {0x7F, 0x7F, 0x7F},  // Gray
-      {0x00, 0x00, 0x00},  // Black
-      {0x7F, 0x7F, 0x7F}   // Dark Gray
-  });
+  // 12 is number of airspace types
+  constexpr static RGB8Color Colours[NUMAIRSPACECOLORS] = {
+    RGB8Color(0xFF,0x00,0x00),
+    RGB8Color(0x00,0xFF,0x00),
+    RGB8Color(0x00,0x00,0xFF),
+    RGB8Color(0xFF,0xFF,0x00),
+    RGB8Color(0xFF,0x00,0xFF),
+    RGB8Color(0x00,0xFF,0xFF),
+    RGB8Color(0x7F,0x00,0x00),
+    RGB8Color(0x00,0x7F,0x00),
+    RGB8Color(0x00,0x00,0x7F),
+    RGB8Color(0x7F,0x7F,0x00),
+    RGB8Color(0x7F,0x00,0x7F),
+    RGB8Color(0x00,0x7F,0x7F),
+    RGB8Color(0xFF,0xFF,0xFF),
+    RGB8Color(0xC0,0xC0,0xC0),
+    RGB8Color(0x7F,0x7F,0x7F),
+    RGB8Color(0x00,0x00,0x00),
+    RGB8Color(0x7F,0x7F,0x7F)
+  };
 
   static LKPen hAirspaceBorderPen;
 
@@ -836,11 +836,6 @@ private:
   static double DisplayAircraftAngle;
   static unsigned targetPanSize;
 
-#ifndef ENABLE_OPENGL
-  static BOOL CLOSETHREAD;
-  static BOOL Initialised;
-#endif
-
  public:
   static void RefreshMap(); // set public VENTA
 
@@ -859,6 +854,8 @@ private:
   static short X_Left, X_Right; // Ungestured fast clicks on infopages (THE SAME AS IN: PROCESS_VIRTUALKEY)
 
   static atomic_shared_flag ThreadSuspended;
+
+  static BOOL CLOSETHREAD;
 
   static double LimitMapScale(double value);
 
@@ -1060,18 +1057,18 @@ protected:
 
   // set airspace drawing type
   static void SetAirSpaceFillType(EAirspaceFillType fillType) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     AirspaceFillType = fillType;
   }
 
   // get airspace drawing type
   static EAirspaceFillType GetAirSpaceFillType(void) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     return AirspaceFillType;
   }
 
   static void SetAirSpaceOpacity(int opacity) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     opacity = std::clamp(opacity, 0, 100);
     if(AirspaceOpacity != opacity) {
       AirspaceOpacity = opacity;
@@ -1081,7 +1078,7 @@ protected:
 
   // get alpha blended airspace opacity
   static int GetAirSpaceOpacity(void) {
-    const std::lock_guard lock(AirspaceMutex);
+    const std::lock_guard<Mutex> lock(AirspaceMutex);
     return AirspaceOpacity;
   }
 

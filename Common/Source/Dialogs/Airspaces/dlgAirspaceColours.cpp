@@ -35,7 +35,7 @@ protected:
   }
 
   int GetItemCount() const override {
-    return std::size(MapWindow::Colours) + 1;
+    return NUMAIRSPACECOLORS + 1;
   }
 
   const TCHAR* GetTitle() const override {

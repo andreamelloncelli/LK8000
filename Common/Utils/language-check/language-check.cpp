@@ -10,7 +10,7 @@
 #include <filesystem>
 #include <fstream>
 #include <set>
-#include "nlohmann/json.hpp"
+#include "json.hpp"
 #include "fifo_map.hpp"
 
 namespace fs = std::filesystem;
@@ -62,14 +62,13 @@ int main(int argc, char *argv[]) {
     for (const auto &p : language.items()) {
       auto it = default_language.find(p.key());
       if (it != default_language.end()) {
-        if (it->get<std::string>() == "[deprecated]") {
-          continue; //ignore deprecated translation
-        }
-        else if (it->get<std::string>() == p.value().get<std::string>()) {
-//          continue; //ignore unchanged translation
+        if (it->get<std::string>() == p.value().get<std::string>()) {
+          continue;
+        } else if (it->get<std::string>() == "[deprecated]") {
+          continue;
         }
       } else {
-        continue; //ignore missing translation
+        continue;
       }
       updated[p.key()] = p.value();
     }

@@ -9,9 +9,8 @@
 #ifndef _AIRSPACE_VERTICAL_POSITION_H_
 #define _AIRSPACE_VERTICAL_POSITION_H_
 
-#include "Util/tstring.hpp"
+#include "tchar.h"
 #include "Units.h"
-#include <cstdint>
 
 namespace rapidxml {
   template <class Ch>

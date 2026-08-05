@@ -41,7 +41,6 @@
 #include "Screen/LKIcon.h"
 #include "Dialogs/dlgTracking.h"
 #include "Tracking/http_session.h"
-#include "MapDraw/Terrain/ColorRamps.h"
 
 #ifdef ANDROID
 #include <jni.h>
@@ -624,6 +623,11 @@ static void DrawTrackingSkylinesAero(tracking::Profile& profile, LKSurface& Surf
 
 static void DrawTrackingFFVL(tracking::Profile& profile, LKSurface& Surface,
                              PixelRect& rcClient) {
+  if (!http_session::ssl_available()) {
+    DrawTrackingNone(profile, Surface, rcClient);
+    return;
+  }
+
   auto label = PlatformLabel(profile.protocol);
   Surface.SetTextColor(clBlack);
   Surface.DrawText(rcClient.GetTopLeft(), label);
@@ -633,22 +637,17 @@ static void DrawTrackingFFVL(tracking::Profile& profile, LKSurface& Surface,
 
 static void DrawTrackingOsmAnd(tracking::Profile& profile, LKSurface& Surface,
                              PixelRect& rcClient) {
+  if (!http_session::ssl_available()) {
+    DrawTrackingNone(profile, Surface, rcClient);
+    return;
+  }
 
-  auto label = to_tstring(profile.server);
-  Surface.SetTextColor(clBlack);
-  Surface.DrawText(rcClient.GetTopLeft(), label.c_str());
-  // TODO: add usefull info
-  //    profile.url
-  //    profile.user
-}
-
-static void DrawTrackingPureTrack(tracking::Profile& profile, LKSurface& Surface,
-                             PixelRect& rcClient) {
   auto label = PlatformLabel(profile.protocol);
   Surface.SetTextColor(clBlack);
   Surface.DrawText(rcClient.GetTopLeft(), label);
   // TODO: add usefull info
-  //   profile.always_on
+  //    profile.url
+  //    profile.user
 }
 
 static void DrawTracking(tracking::Profile& profile, LKSurface& Surface,
@@ -671,9 +670,6 @@ static void DrawTracking(tracking::Profile& profile, LKSurface& Surface,
     case tracking::platform::osmand:
     case tracking::platform::traccar:
       DrawTrackingOsmAnd(profile, Surface, rcText);
-      break;
-    case tracking::platform::puretrack:
-      DrawTrackingPureTrack(profile, Surface, rcText);
       break;
   }
 }
@@ -1493,7 +1489,7 @@ static  TCHAR temptext[MAX_PATH];
 
 void UpdateComPortList(WndProperty* wp, LPCTSTR szPort) {
 #ifdef ANDROID
-    const std::lock_guard lock(COMMPort_mutex);
+    const std::lock_guard<Mutex> lock(COMMPort_mutex);
 #endif
 
     if (wp) {
@@ -2345,7 +2341,7 @@ DataField* dfe = wp->GetDataField();
 #if 0
     // this wont update visibility or readonly after changing polar, so we dont use it
     // because this is also saved in the aircraft file and be better to be visible all the times
-    if (WEIGHTS[WEIGHT_WATER]==0)
+    if (WEIGHTS[2]==0)
 	wp->SetVisible(false);
     else
 	wp->SetVisible(true);
@@ -2938,13 +2934,32 @@ DataField* dfe = wp->GetDataField();
   wp = pForm->FindByName<WndProperty>(TEXT("prpTerrainRamp"));
   if (wp) {
     DataField* dfe = wp->GetDataField();
-    if (dfe) {
-      for (auto& ramp : TerrainColorRamps()) {
-        dfe->addEnumText(ramp.name());
-      }
-      dfe->Set(std::clamp<short>(TerrainRamp_Config, 0,
-                                 TerrainColorRamps::size() - 1));
-    }
+	// LKTOKEN  _@M413_ = "Low lands" 
+    dfe->addEnumText(MsgToken<413>());
+	// LKTOKEN  _@M439_ = "Mountainous" 
+    dfe->addEnumText(MsgToken<439>());
+    dfe->addEnumText(TEXT("Imhof 7"));
+    dfe->addEnumText(TEXT("Imhof 4"));
+    dfe->addEnumText(TEXT("Imhof 12"));
+    dfe->addEnumText(TEXT("Imhof Atlas"));
+    dfe->addEnumText(TEXT("ICAO")); 
+	// LKTOKEN  _@M377_ = "LKoogle lowlands" 
+    dfe->addEnumText(MsgToken<377>()); 
+	// LKTOKEN  _@M378_ = "LKoogle mountains" 
+    dfe->addEnumText(MsgToken<378>());
+	// LKTOKEN  _@M412_ = "Low Alps" 
+    dfe->addEnumText(MsgToken<412>());
+	// LKTOKEN  _@M338_ = "High Alps" 
+    dfe->addEnumText(MsgToken<338>());
+    dfe->addEnumText(TEXT("YouSee"));
+	// LKTOKEN  _@M340_ = "HighContrast" 
+    dfe->addEnumText(MsgToken<340>());
+    dfe->addEnumText(TEXT("GA Relative"));
+    dfe->addEnumText(TEXT("LiteAlps"));
+    dfe->addEnumText(TEXT("Low Hills"));
+    dfe->addEnumText(TEXT("Low Alps color e-ink"));
+    dfe->addEnumText(TEXT("Low Alps gray e-ink"));
+    dfe->Set(TerrainRamp_Config);
     wp->RefreshDisplay();
   }
 
@@ -3156,7 +3171,7 @@ static void OnLeScan(WndForm* pWndForm, const char *address, const char *name) {
   std::stringstream prefixed_name_stream;
   prefixed_name_stream << prefix << ((strlen(name)>0)? name : address);
 
-  const std::lock_guard lock(COMMPort_mutex);
+  const std::lock_guard<Mutex> lock(COMMPort_mutex);
 
   auto it = FindCOMMPort(prefixed_address.c_str());
   if (it == COMMPort.end()) {
@@ -3179,7 +3194,7 @@ static bool OnUser(WndForm * pWndForm, unsigned id) {
         DataField * dataField = pWnd->GetDataField();
         if(dataField) {
 
-          const std::lock_guard lock(COMMPort_mutex);
+          const std::lock_guard<Mutex> lock(COMMPort_mutex);
 
           for( const auto& item : COMMPort ) {
             int idx = dataField->Find(item.GetName());
@@ -4285,7 +4300,7 @@ int ival;
   if (wp) {
     if (TerrainRamp_Config != wp->GetDataField()->GetAsInteger()) {
       TerrainRamp_Config = wp->GetDataField()->GetAsInteger();
-      TerrainRamp = std::clamp<short>(TerrainRamp_Config, 0, TerrainColorRamps::size() - 1);
+      TerrainRamp=TerrainRamp_Config;
     }
   }
 
@@ -4367,7 +4382,7 @@ int ival;
       // currently, only Android `Internal` wait for this.
       // must be refactored if another one is added.
       for (auto& d : DeviceList) {
-        const std::lock_guard lock(CritSec_Comm);
+        const std::lock_guard<Mutex> lock(CritSec_Comm);
         if (d.Com) {
           d.Com->CancelWaitEvent();
         }

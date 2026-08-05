@@ -45,11 +45,12 @@ Copyright_License {
 
 #include <assert.h>
 
-namespace {
+#ifndef NDEBUG
+#endif
 
 gcc_const gcc_unused
-GLsizei
-NextPowerOfTwo(GLsizei i) noexcept
+static GLsizei
+NextPowerOfTwo(GLsizei i)
 {
   GLsizei p = 1;
   while (p < i)
@@ -58,15 +59,15 @@ NextPowerOfTwo(GLsizei i) noexcept
 }
 
 gcc_const
-GLsizei
-ValidateTextureSize(GLsizei i) noexcept
+static inline GLsizei
+ValidateTextureSize(GLsizei i)
 {
   return OpenGL::texture_non_power_of_two ? i : NextPowerOfTwo(i);
 }
 
 gcc_const
-PixelSize
-ValidateTextureSize(PixelSize size) noexcept
+static inline PixelSize
+ValidateTextureSize(PixelSize size)
 {
   return { ValidateTextureSize(size.cx), ValidateTextureSize(size.cy) };
 }
@@ -75,10 +76,10 @@ ValidateTextureSize(PixelSize size) noexcept
  * Load data into the current texture.  Fixes alignment to the next
  * power of two if needed.
  */
-void
+static void
 LoadTextureAutoAlign(GLint internal_format,
                      GLsizei width, GLsizei height,
-                     GLenum format, GLenum type, const GLvoid *pixels) noexcept
+                     GLenum format, GLenum type, const GLvoid *pixels)
 {
   assert(pixels != nullptr);
 
@@ -95,29 +96,6 @@ LoadTextureAutoAlign(GLint internal_format,
                     format, type, pixels);
   }
 }
-
-void DrawInternal(const RasterPoint (&position)[4], const FloatPoint (&tex_coord)[4]) noexcept {
-  ScopeVertexPointer vp(position);
-
-#ifdef USE_GLSL
-  glEnableVertexAttribArray(OpenGL::Attribute::TEXCOORD);
-  glVertexAttribPointer(OpenGL::Attribute::TEXCOORD, 2, GL_FLOAT, GL_FALSE,
-                        0, tex_coord);
-#else
-  glEnableClientState(GL_TEXTURE_COORD_ARRAY);
-  glTexCoordPointer(2, GL_FLOAT, 0, tex_coord);
-#endif
-
-  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-
-#ifdef USE_GLSL
-  glDisableVertexAttribArray(OpenGL::Attribute::TEXCOORD);
-#else
-  glDisableClientState(GL_TEXTURE_COORD_ARRAY);
-#endif
-}
-
-} // namespace
 
 GLTexture::GLTexture(UPixelScalar _width, UPixelScalar _height)
   :width(_width), height(_height),
@@ -142,7 +120,7 @@ GLTexture::GLTexture(GLint internal_format, GLsizei _width, GLsizei _height,
 }
 
 void
-GLTexture::ResizeDiscard(PixelSize new_size) noexcept
+GLTexture::ResizeDiscard(PixelSize new_size)
 {
   const PixelSize validated_size = ValidateTextureSize(new_size);
   const PixelSize old_size = GetAllocatedSize();
@@ -165,7 +143,7 @@ GLTexture::ResizeDiscard(PixelSize new_size) noexcept
 }
 
 void
-GLTexture::Initialise() noexcept
+GLTexture::Initialise()
 {
   glGenTextures(1, &id);
   Bind();
@@ -173,7 +151,7 @@ GLTexture::Initialise() noexcept
 }
 
 void
-GLTexture::Configure() noexcept
+GLTexture::Configure()
 {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -184,7 +162,7 @@ GLTexture::Configure() noexcept
 }
 
 void
-GLTexture::EnableInterpolation() noexcept
+GLTexture::EnableInterpolation()
 {
   if (IsEmbedded()) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
@@ -198,7 +176,7 @@ inline void
 GLTexture::DrawOES(PixelScalar dest_x, PixelScalar dest_y,
                    UPixelScalar dest_width, UPixelScalar dest_height,
                    PixelScalar src_x, PixelScalar src_y,
-                   UPixelScalar src_width, UPixelScalar src_height) const noexcept
+                   UPixelScalar src_width, UPixelScalar src_height) const
 {
   const GLint rect[4] = { src_x, src_y + src_height, src_width,
                           /* negative height to flip the texture */
@@ -218,7 +196,7 @@ void
 GLTexture::Draw(PixelScalar dest_x, PixelScalar dest_y,
                 UPixelScalar dest_width, UPixelScalar dest_height,
                 PixelScalar src_x, PixelScalar src_y,
-                UPixelScalar src_width, UPixelScalar src_height) const noexcept
+                UPixelScalar src_width, UPixelScalar src_height) const
 {
 #ifdef HAVE_OES_DRAW_TEXTURE
   if (OpenGL::oes_draw_texture) {
@@ -235,26 +213,44 @@ GLTexture::Draw(PixelScalar dest_x, PixelScalar dest_y,
     { dest_x + int(dest_width), dest_y + int(dest_height) },
   };
 
+  const ScopeVertexPointer vp(vertices);
+
   const PixelSize allocated = GetAllocatedSize();
   GLfloat x0 = (GLfloat)src_x / allocated.cx;
   GLfloat y0 = (GLfloat)src_y / allocated.cy;
   GLfloat x1 = (GLfloat)(src_x + src_width) / allocated.cx;
   GLfloat y1 = (GLfloat)(src_y + src_height) / allocated.cy;
 
-  const FloatPoint coord[] = {
-    { x0, y0 },
-    { x1, y0 },
-    { x0, y1 },
-    { x1, y1 }
+  const GLfloat coord[] = {
+    x0, y0,
+    x1, y0,
+    x0, y1,
+    x1, y1,
   };
 
-  DrawInternal(vertices, coord);
+#ifdef USE_GLSL
+  glEnableVertexAttribArray(OpenGL::Attribute::TEXCOORD);
+  glVertexAttribPointer(OpenGL::Attribute::TEXCOORD, 2, GL_FLOAT, GL_FALSE,
+                        0, coord);
+#else
+  glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+  glTexCoordPointer(2, GL_FLOAT, 0, coord);
+#endif
+
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+#ifdef USE_GLSL
+  glDisableVertexAttribArray(OpenGL::Attribute::TEXCOORD);
+  OpenGL::solid_shader->Use();
+#else
+  glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+#endif
 }
 
 #ifdef HAVE_OES_DRAW_TEXTURE
 
 inline void
-GLTexture::DrawFlippedOES(PixelRect dest, PixelRect src) const noexcept
+GLTexture::DrawFlippedOES(PixelRect dest, PixelRect src) const
 {
   const GLint rect[4] = { src.left, src.top,
                           src.right - src.left, src.bottom - src.top };
@@ -270,7 +266,7 @@ GLTexture::DrawFlippedOES(PixelRect dest, PixelRect src) const noexcept
 #endif
 
 void
-GLTexture::DrawFlipped(PixelRect dest, PixelRect src) const noexcept
+GLTexture::DrawFlipped(PixelRect dest, PixelRect src) const
 {
 #ifdef HAVE_OES_DRAW_TEXTURE
   if (OpenGL::oes_draw_texture) {
@@ -286,18 +282,36 @@ GLTexture::DrawFlipped(PixelRect dest, PixelRect src) const noexcept
     dest.GetBottomRight(),
   };
 
+  const ScopeVertexPointer vp(vertices);
+
   const PixelSize allocated = GetAllocatedSize();
   GLfloat x0 = (GLfloat)src.left / allocated.cx;
   GLfloat y0 = (GLfloat)src.top / allocated.cy;
   GLfloat x1 = (GLfloat)src.right / allocated.cx;
   GLfloat y1 = (GLfloat)src.bottom / allocated.cy;
 
-  const FloatPoint coord[] = {
-    { x0, y1 },
-    { x1, y1 },
-    { x0, y0 },
-    { x1, y0 }
+  const GLfloat coord[] = {
+    x0, y1,
+    x1, y1,
+    x0, y0,
+    x1, y0,
   };
 
-  DrawInternal(vertices, coord);
+#ifdef USE_GLSL
+  glEnableVertexAttribArray(OpenGL::Attribute::TEXCOORD);
+  glVertexAttribPointer(OpenGL::Attribute::TEXCOORD, 2, GL_FLOAT, GL_FALSE,
+                        0, coord);
+#else
+  glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+  glTexCoordPointer(2, GL_FLOAT, 0, coord);
+#endif
+
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+#ifdef USE_GLSL
+  glDisableVertexAttribArray(OpenGL::Attribute::TEXCOORD);
+  OpenGL::solid_shader->Use();
+#else
+  glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+#endif
 }

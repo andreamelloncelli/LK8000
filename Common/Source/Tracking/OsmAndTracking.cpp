@@ -4,7 +4,7 @@
  * See CREDITS.TXT file for authors and copyrights
  */
 
-#include "Traccar.h"
+#include "OsmAndTracking.h"
 #include "NMEA/Info.h"
 #include "NMEA/Derived.h"
 #include <format>
@@ -13,19 +13,17 @@
 #include <nlohmann/json.hpp>
 using json = nlohmann::json;
 
-Traccar::Traccar(const tracking::Profile& profile)
-    : BaseTracking("traccar"),
+OsmAndTracking::OsmAndTracking(const tracking::Profile& profile)
+    : BaseTracking("osmand_tracker"),
       _url(profile.server),
       _device_id(profile.user),
-      _interval(std::chrono::seconds(profile.interval)) {
-  Start();
-}
+      _interval(std::chrono::seconds(profile.interval)) {}
 
-Traccar::~Traccar() {
+OsmAndTracking::~OsmAndTracking() {
   StopAndJoin();
 }
 
-void Traccar::Update(const NMEA_INFO &basic, const DERIVED_INFO &calculated) {
+void OsmAndTracking::Update(const NMEA_INFO &basic, const DERIVED_INFO &calculated) {
   using namespace std::chrono_literals;
 
   if (basic.NAVWarning) {
@@ -53,7 +51,7 @@ extern int PDABatteryPercent;
 extern int PDABatteryStatus;
 extern int PDABatteryFlag;
 
-void Traccar::Send(http_session& http, const TraccarData& data) {
+void OsmAndTracking::Send(http_session& http, const OsmAndData& data) {
 
   json location = {
     {"timestamp", data.timestamp},

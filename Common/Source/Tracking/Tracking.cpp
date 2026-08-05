@@ -23,9 +23,7 @@
 #include "Settings/write.h"
 #include "TrackingSettings.h"
 #include "FFVLTracking.h"
-#include "OsmAnd.h"
-#include "Traccar.h"
-#include "PureTrack.h"
+#include "OsmAndTracking.h"
 #include "utils/stringext.h"
 #include "utils/strcpy.h"
 #include "MessageLog.h"
@@ -42,32 +40,8 @@ namespace tracking {
 std::vector<Profile> profiles;
 
 namespace {
-
-class tracker_list final {
- public:
-
-  template <std::derived_from<ITrackingHandler> Handler, typename... Args>
-  void add(Args&&... args) {
-    handlers.emplace_back(
-        std::make_unique<Handler>(std::forward<Args>(args)...));
-  }
-
-  void update(const NMEA_INFO& Basic, const DERIVED_INFO& Calculated) const {
-    for (auto& handler : handlers) {
-      handler->Update(Basic, Calculated);
-    }
-  }
-
-  void clear() {
-    handlers.clear();
-  }
-
- private:
-  std::vector<std::unique_ptr<ITrackingHandler>> handlers;
-};
-
 // private global;
-tracker_list active_handlers;
+std::vector<std::unique_ptr<ITrackingHandler>> active_handlers;
 
 namespace migration {
 // --- Variables for migrating old settings ---
@@ -92,7 +66,7 @@ void DoMigration() {
   // --- Starting migration ---
   StartupStore(_T(". Migrating old tracking settings to new format."));
 
-  // Clear existing profiles to start from a clean state
+  // Clear existing profiles to start from a clean slate
   profiles.clear();
 
   // --- Migration of LiveTrack24/Skylines to profile 0 ---
@@ -149,47 +123,44 @@ void Initialize() {
           std::transform(server_upper.begin(), server_upper.end(),
                          server_upper.begin(), ::toupper);
           if (server_upper.compare("WWW.LIVETRACK24.COM") == 0) {
-            active_handlers.add<LiveTrack24V2Handler>(profile);
+            active_handlers.emplace_back(
+                std::make_unique<LiveTrack24V2Handler>(profile));
           }
           else {
-            active_handlers.add<LiveTrack24V1Handler>(profile);
+            active_handlers.emplace_back(
+                std::make_unique<LiveTrack24V1Handler>(profile));
           }
         }
         break;
       case platform::skylines_aero:
         if (profile.interval > 0) {
-          active_handlers.add<SkylinesGlue>(profile);
+          auto skylines_glue = std::make_unique<SkylinesGlue>(profile);
+
           if (profile.radar) {
             LKTime_Real = 90;
             LKTime_Ghost = 180;
             LKTime_Zombie = 360;
           }
+          active_handlers.emplace_back(std::move(skylines_glue));
         }
         break;
       case platform::ffvl:
         if (http_session::ssl_available() && !profile.user.empty()) {
-          active_handlers.add<FFVLTracking>(profile.user);
+          auto ffvl_handler = std::make_unique<FFVLTracking>(profile.user);
+          ffvl_handler->Start();
+          active_handlers.emplace_back(std::move(ffvl_handler));
         }
         break;
       case platform::osmand:
-        if (profile.interval > 0) {
-          active_handlers.add<OsmAnd>(profile);
-        }
-        break;
       case platform::traccar:
-        if (profile.interval > 0) {
-          active_handlers.add<Traccar>(profile);
-        }
-        break;
-      case platform::puretrack:
         if (http_session::ssl_available() && profile.interval > 0) {
-          auto id = GetUniqueDeviceId();  // ensure device ID is valid
-          if (!id.empty()) {
-            active_handlers.add<PureTrack>(id, profile);
-          }
+          auto handler = std::make_unique<OsmAndTracking>(profile);
+          handler->Start();
+          active_handlers.emplace_back(std::move(handler));
         }
         break;
       case platform::none:
+      default:
         break;
     }
   }
@@ -201,7 +172,10 @@ void Update(const NMEA_INFO& Basic, const DERIVED_INFO& Calculated) {
     return;  // skip tracking in simulation mode or replay mode
   }
 #endif
-  active_handlers.update(Basic, Calculated);
+
+  for (auto& handler : active_handlers) {
+    handler->Update(Basic, Calculated);
+  }
 }
 
 void DeInitialize() {
@@ -290,8 +264,6 @@ const TCHAR* PlatformLabel(platform platform) {
       return _T("OsmAnd");
     case tracking::platform::traccar:
       return _T("Traccar");
-    case tracking::platform::puretrack:
-      return _T("PureTrack");
   }
   return _T("");
 }
@@ -308,8 +280,6 @@ LKBitmap load_bitmap(platform platform) {
       return LKLoadBitmap(_T("OSMAND"), false);
     case tracking::platform::traccar:
       return LKLoadBitmap(_T("TRACCAR"), false);
-    case tracking::platform::puretrack:
-      return LKLoadBitmap(_T("PURETRACK"), false);
     case tracking::platform::none:
       break;
   }

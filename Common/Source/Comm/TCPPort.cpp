@@ -14,10 +14,6 @@
 #include <functional>
 using namespace std::placeholders;
 
-#ifdef ANDROID
-#include "Android/LK8000Activity.h"
-#endif
-
 #ifdef __linux__
 // Optionally disable the tcp/ip optimization, to reduce latencies
 // This has effect only on write operations.
@@ -211,8 +207,8 @@ bool TCPServerPort::Connect() {
 
 unsigned TCPServerPort::RxThread() {
     struct timeval timeout;
-    timeout.tv_sec = mTimeout / 1000;
-    timeout.tv_usec = (mTimeout % 1000) * 1000;
+    timeout.tv_sec = (mTimeout) / 1000;
+    timeout.tv_usec = (mTimeout)  % 1000;
     
     //-------------------------
     // Set the socket I/O mode: In this case FIONBIO
@@ -286,8 +282,7 @@ bool UDPServerPort::Connect() {
 
     //set timer for recv_socket
     struct timeval tv;
-    tv.tv_sec = mTimeout / 1000;
-    tv.tv_usec = (mTimeout % 1000) * 1000;
+    tv.tv_usec = mTimeout;
     setsockopt(mSocket, SOL_SOCKET, SO_RCVTIMEO,(char*)&tv,sizeof(tv));
 
     if(bind (mSocket, (SOCKADDR *)&sin, sizeof(sin)) == SOCKET_ERROR) {
@@ -297,21 +292,7 @@ bool UDPServerPort::Connect() {
         return false;
     }
     StartupStore(_T(". UDPServerPort %u Connect <%s> OK") NEWLINE, (unsigned)GetPortIndex() + 1, GetPortName());
-#ifdef ANDROID
-    if (LK8000Activity *activity = LK8000Activity::Get()) {
-        activity->AcquireMulticastLock();
-    }
-#endif
     return true;
-}
-
-bool UDPServerPort::Close() {
-#ifdef ANDROID
-    if (LK8000Activity *activity = LK8000Activity::Get()) {
-        activity->ReleaseMulticastLock();
-    }
-#endif
-    return SocketPort::Close();
 }
 
 unsigned UDPServerPort::RxThread() {

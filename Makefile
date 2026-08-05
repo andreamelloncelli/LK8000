@@ -56,11 +56,6 @@ endif
 BIN=Bin/$(TARGET)
 
 OPTIMIZE    := -O2 -g
-OPTIMIZE 	+= -flto
-OPTIMIZE 	+= -fipa-icf
-OPTIMIZE 	+= -ffunction-sections -fdata-sections
-
-
 PROFILE	    :=
 REMOVE_NS   := n
 
@@ -566,9 +561,6 @@ CPPFLAGS	+= -Wunused-label -Wunused-variable -Wunused-value -Wuninitialized -Wmi
 CPPFLAGS	+= -Wredundant-decls
 CPPFLAGS	+= -Wall -Wno-char-subscripts -fsigned-char
 CPPFLAGS	+= -Wno-psabi
-CPPFLAGS	+= -Wodr
-CPPFLAGS	+= -Werror=stringop-overread
-
 #CPPFLAGS	+= -Werror=stringop-overflow
 #CPPFLAGS	+= -Wall -Wno-char-subscripts -Wignored-qualifiers -Wunsafe-loop-optimizations 
 #CPPFLAGS	+= -Winit-self -Wswitch -Wcast-qual -Wcast-align
@@ -635,16 +627,6 @@ ifeq ($(CONFIG_PC),y)
 endif
 
 LDFLAGS		+=$(PROFILE)
-
-ifneq ($(DEBUG),y)
- LDFLAGS += -flto
- LDFLAGS += -Wl,--gc-sections
-# LDFLAGS += -fuse-ld=gold # unavailable on kobo toolchain ...
-# LDFLAGS += -Wl,--icf=all # unavailable without gold linker
-
-# LDFLAGS += -Wl,--print-icf-sections
-# LDFLAGS += -Wl,--print-gc-sections
-endif
 
 ifeq ($(CONFIG_LINUX),y)
  LDLIBS += $(MCPU) -lstdc++ -pthread -lrt -lm
@@ -1070,7 +1052,6 @@ MAPDRAW	:=\
 	$(MAP)/OpenCloseTopology.cpp		\
 	$(MAP)/SetTopologyBounds.cpp		\
 	$(MAP)/ZoomTopology.cpp		\
-	$(MAP)/Terrain/ColorRamps.cpp \
 
 UTILS	:=\
 	$(SRC)/utils/fileext.cpp \
@@ -1300,17 +1281,13 @@ ifeq ($(CONFIG_WIN32),y)
  TRACKING += \
    $(SRC_TRACKING)/WinHttp/http_session.cpp \
    $(SRC_TRACKING)/FFVLTracking.cpp \
-   $(SRC_TRACKING)/Traccar.cpp \
-   $(SRC_TRACKING)/OsmAnd.cpp \
-   $(SRC_TRACKING)/PureTrack.cpp \
+   $(SRC_TRACKING)/OsmAndTracking.cpp \
 
 else ifeq ($(USE_CURL),y)
  TRACKING += \
    $(SRC_TRACKING)/Curl/http_session.cpp\
    $(SRC_TRACKING)/FFVLTracking.cpp \
-   $(SRC_TRACKING)/Traccar.cpp \
-   $(SRC_TRACKING)/OsmAnd.cpp \
-   $(SRC_TRACKING)/PureTrack.cpp \
+   $(SRC_TRACKING)/OsmAndTracking.cpp \
 
 else
  TRACKING += \
@@ -1389,7 +1366,6 @@ SRC_FILES :=\
 	$(SRC)/Models.cpp\
 	$(SRC)/Multimap.cpp\
 	$(SRC)/Oracle.cpp\
-	$(SRC)/xcs/Product.cpp \
 	$(SRC)/Polar.cpp		\
 	$(SRC)/ProcessTimer.cpp \
 	$(SRC)/SaveLoadTask/ClearTask.cpp\

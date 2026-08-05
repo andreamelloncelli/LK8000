@@ -34,8 +34,7 @@ enum class platform : uint8_t {
   skylines_aero,
   ffvl,
   osmand,
-  traccar,
-  puretrack
+  traccar
 };
 // clang-format on
 

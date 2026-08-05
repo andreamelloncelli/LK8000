@@ -40,15 +40,11 @@ inline void TestLog(const TCHAR* fmt, ...)
 /**
  * add string to Runtime.log only if #NDEBUG is not defined
  */
-template<typename CharT>
-inline void DebugLog(const CharT* fmt, ...);
+inline void DebugLog(const TCHAR* fmt, ...)
+        gcc_printf(1,2) gcc_nonnull(1);
 
 
-void StartupStoreV(const char* fmt, va_list ap);
-
-#ifdef UNICODE
-void StartupStoreV(const wchar_t* fmt, va_list ap);
-#endif
+void StartupStoreV(const TCHAR* fmt, va_list ap);
 
 
 void StartupStore(const TCHAR* fmt, ...) {
@@ -67,8 +63,7 @@ void TestLog(const TCHAR* fmt, ...) {
 #endif
 }
 
-template<typename CharT>
-void DebugLog(const CharT* fmt, ...) {
+void DebugLog(const TCHAR* fmt, ...) {
 #ifndef NDEBUG
     va_list ap;
     va_start(ap, fmt);
