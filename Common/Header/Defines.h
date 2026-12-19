@@ -722,6 +722,8 @@
 #define LK_AVERAGE_GS   158 // average ground speed
 #define LK_NEXT_AVG_ETE   159 // next ETE for AvgGS
 #define LK_NEXT_AVG_ETA   160 // next ETA for AvgGS
+#define LK_TURN_RADIUS    161 // instantaneous turn radius
+#define LK_TURN_RADIUS_20S 162 // average turn radius over the last 20 seconds
 
 // The following values are not available for custom configuration
 

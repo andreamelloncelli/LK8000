@@ -3418,6 +3418,49 @@ lkfin_ete:
             break;
 
 
+        case LK_TURN_RADIUS: {
+            // Instantaneous turn radius, assuming a balanced turn.
+            // With a gyroscope: R = TAS^2 / (g * tan(bank)).
+            // Without: R = TAS / turn rate, the same data used for the estimated bank angle.
+            lk::strcpy(BufferValue, TEXT(NULLMEDIUM));
+            lk::strcpy(BufferTitle, DataOptionsTitle(lkindex));
+            lk::strcpy(BufferUnit, Units::GetAltitudeName());
+            double radius = -1;
+            const double tas = DrawInfo.TrueAirSpeed.available()
+                    ? DrawInfo.TrueAirSpeed.value()
+                    : DerivedDrawInfo.TrueAirspeedEstimated;
+            if (DerivedDrawInfo.Flying && tas > 1) {
+                if (DrawInfo.Gyroscope.available()) {
+                    const double bank = std::abs(DrawInfo.Gyroscope.value().Roll);
+                    if (bank >= 3 && bank < 89) {
+                        radius = (tas * tas) / (9.80665 * tan(bank * DEG_TO_RAD));
+                    }
+                } else {
+                    const double rate = std::abs(DerivedDrawInfo.TurnRateWind); // deg/s
+                    if (rate >= 2) {
+                        radius = tas / (rate * DEG_TO_RAD);
+                    }
+                }
+            }
+            if (radius > 0 && radius < 9999) {
+                valid = true;
+                value = Units::ToAltitude(radius);
+                lk::snprintf(BufferValue, TEXT("%.0f"), value);
+            }
+            break;
+        }
+
+        case LK_TURN_RADIUS_20S:
+            lk::strcpy(BufferValue, TEXT(NULLMEDIUM));
+            lk::strcpy(BufferTitle, DataOptionsTitle(lkindex));
+            lk::strcpy(BufferUnit, Units::GetAltitudeName());
+            if (DerivedDrawInfo.TurnRadius20s > 0 && DerivedDrawInfo.TurnRadius20s < 9999) {
+                valid = true;
+                value = Units::ToAltitude(DerivedDrawInfo.TurnRadius20s);
+                lk::snprintf(BufferValue, TEXT("%.0f"), value);
+            }
+            break;
+
 		case LK_DUMMY:
 			lk::strcpy(BufferValue,_T(NULLLONG));
 			lk::strcpy(BufferTitle, TEXT("Dummy"));

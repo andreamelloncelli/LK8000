@@ -214,6 +214,7 @@ struct DERIVED_INFO {
   // Turn rate in wind coordinates
   double GPSVario = {};
   double TurnRateWind = {};
+  double TurnRadius20s = {}; // average turn radius over the last 20s, <=0 if not turning
   double BankAngle = {};
   double TotalHeightClimb = {};
   double TerrainBase = {}; // lowest height within glide range

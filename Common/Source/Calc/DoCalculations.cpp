@@ -22,6 +22,7 @@
 extern void Heading(NMEA_INFO *Basic, DERIVED_INFO *Calculated);
 extern void Flaps(NMEA_INFO *Basic, DERIVED_INFO *Calculated);
 extern void Average30s(NMEA_INFO *Basic, DERIVED_INFO *Calculated);
+extern void TurnRadius20s(NMEA_INFO *Basic, DERIVED_INFO *Calculated);
 extern void LastThermalStats(NMEA_INFO *Basic, DERIVED_INFO *Calculated);
 extern void ThermalGain(NMEA_INFO *Basic, DERIVED_INFO *Calculated);
 extern void MaxHeightGain(NMEA_INFO *Basic, DERIVED_INFO *Calculated);
@@ -138,6 +139,7 @@ bool DoCalculations(NMEA_INFO *Basic, DERIVED_INFO *Calculated)
 
   rotaryLD.Calculate(*Basic, *Calculated); 
   Average30s(Basic,Calculated);
+  TurnRadius20s(Basic,Calculated);
   AverageThermal(Basic,Calculated);
   AverageClimbRate(Basic,Calculated); // require Gload
   ThermalGain(Basic,Calculated);
