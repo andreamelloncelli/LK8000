@@ -32,7 +32,8 @@ constexpr int SNAIL_FIXED_PEN = NUMSNAILCOLORS;
 inline unsigned short SnailIndexFromVario(double vario) {
   const double clipped = std::clamp(vario, -SNAIL_VARIO_MAX, SNAIL_VARIO_MAX);
   // truncate toward zero, so that the thin "neutral" line keeps its original |v| < 0.1 band
-  const int steps = static_cast<int>(clipped / SNAIL_VARIO_STEP);
+  // the tiny offset avoids floating point errors such as 1.9 / 0.05 = 37.999...
+  const int steps = static_cast<int>(clipped / SNAIL_VARIO_STEP + std::copysign(1e-6, clipped));
   return static_cast<unsigned short>(SNAIL_ZERO_INDEX + steps);
 }
 
