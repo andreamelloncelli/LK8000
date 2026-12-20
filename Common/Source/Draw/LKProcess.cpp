@@ -7,6 +7,7 @@
 */
 
 #include "externs.h"
+#include "TurnRadius.h"
 #include "McReady.h"
 #include "InputEvents.h"
 #include "Logger.h"
@@ -3429,18 +3430,10 @@ lkfin_ete:
             const double tas = DrawInfo.TrueAirSpeed.available()
                     ? DrawInfo.TrueAirSpeed.value()
                     : DerivedDrawInfo.TrueAirspeedEstimated;
-            if (DerivedDrawInfo.Flying && tas > 1) {
-                if (DrawInfo.Gyroscope.available()) {
-                    const double bank = std::abs(DrawInfo.Gyroscope.value().Roll);
-                    if (bank >= 3 && bank < 89) {
-                        radius = (tas * tas) / (9.80665 * tan(bank * DEG_TO_RAD));
-                    }
-                } else {
-                    const double rate = std::abs(DerivedDrawInfo.TurnRateWind); // deg/s
-                    if (rate >= 2) {
-                        radius = tas / (rate * DEG_TO_RAD);
-                    }
-                }
+            if (DerivedDrawInfo.Flying) {
+                radius = DrawInfo.Gyroscope.available()
+                    ? TurnRadius::FromBank(tas, DrawInfo.Gyroscope.value().Roll)
+                    : TurnRadius::FromRate(tas, DerivedDrawInfo.TurnRateWind);
             }
             if (radius > 0 && radius < 9999) {
                 valid = true;

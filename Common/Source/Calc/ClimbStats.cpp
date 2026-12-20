@@ -8,7 +8,7 @@
 
 #include "externs.h"
 #include "ClimbAverageCalculator.h"
-#include <deque>
+#include "TurnRadius.h"
 
 void Average30s(NMEA_INFO *Basic, DERIVED_INFO *Calculated)
 {
@@ -17,42 +17,20 @@ void Average30s(NMEA_INFO *Basic, DERIVED_INFO *Calculated)
 	Calculated->Average30s = climbAverageCalculator.GetAverage(Basic->Time, Calculated->NavAltitude);	
 }
 
-// Average turn radius over the last 20 seconds:
-// distance flown through the air divided by the heading change in the same time.
+// Average turn radius over the last 20 seconds, see TurnRadius.h
 void TurnRadius20s(NMEA_INFO *Basic, DERIVED_INFO *Calculated)
 {
-  struct Sample { double time; double tas; double rate; };
-  static std::deque<Sample> samples;
-  static double lastTime = 0;
+  static TurnRadius::Average average;
 
-  if (!Calculated->Flying || Basic->Time < lastTime) {
-    samples.clear();
-  }
-  lastTime = Basic->Time;
-
-  if (Calculated->Flying) {
+  if (!Calculated->Flying) {
+    average.Reset();
+  } else {
     const double tas = Basic->TrueAirSpeed.available()
         ? Basic->TrueAirSpeed.value()
         : Calculated->TrueAirspeedEstimated;
-    samples.push_back({Basic->Time, tas, std::abs(Calculated->TurnRateWind) * DEG_TO_RAD});
+    average.Add(Basic->Time, tas, Calculated->TurnRateWind);
   }
-  while (!samples.empty() && samples.front().time < Basic->Time - 20) {
-    samples.pop_front();
-  }
-
-  Calculated->TurnRadius20s = -1;
-  if (samples.size() < 2 || (samples.back().time - samples.front().time) < 10) {
-    return; // not enough data yet
-  }
-  double sumTas = 0, sumRate = 0;
-  for (const auto& s : samples) {
-    sumTas += s.tas;
-    sumRate += s.rate;
-  }
-  const double meanRate = sumRate / samples.size();
-  if (meanRate >= 2 * DEG_TO_RAD) { // below 2 deg/s we are not turning
-    Calculated->TurnRadius20s = (sumTas / samples.size()) / meanRate;
-  }
+  Calculated->TurnRadius20s = average.Value();
 }
 
 void AverageThermal(NMEA_INFO *Basic, DERIVED_INFO *Calculated)
@@ -100,3 +78,4 @@ void ThermalGain(NMEA_INFO *Basic, DERIVED_INFO *Calculated)
       }
   }
 }
+
