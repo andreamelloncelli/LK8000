@@ -12,6 +12,7 @@
 #include "ScreenGeometry.h"
 #include <functional>
 #include "Asset.hpp"
+#include "SnailTrailColor.h"
 using std::placeholders::_1;
 
 static short ApplySnailResize(short defaultsize,short change) {
@@ -50,127 +51,81 @@ void SnailTrail_Create(void) {
   #define SNAIL_SIZE7  2.65  // 3
   #define SNAIL_SIZEN  6.00  // fixed color snail for low zoom map
 
-  unsigned int iSnailSizes[NUMSNAILCOLORS+1];
-  LKColor      hSnailColours[NUMSNAILCOLORS+1];
-
   extern float ScreenPixelRatio;
-  
-  int tmpsize= iround(SNAIL_SIZE0 * ScreenPixelRatio);
-  #ifdef TESTBENCH
-  StartupStore(_T(". SNAIL[0]=%d ratio=%f\n"),tmpsize,ScreenPixelRatio);
-  #endif
-  tmpsize=ApplySnailResize(tmpsize,SnailScale);
-  #ifdef TESTBENCH
-  StartupStore(_T(". SNAIL[0]=%d scale=%d\n"),tmpsize,SnailScale-MAXSNAILRESIZE);
-  #endif
-  iSnailSizes[0]= tmpsize;
-  iSnailSizes[1]= tmpsize;
-  iSnailSizes[2]= tmpsize;
-  iSnailSizes[3]= tmpsize;
-  iSnailSizes[4]= tmpsize;
-  iSnailSizes[10]= tmpsize;
-  iSnailSizes[11]= tmpsize;
-  iSnailSizes[12]= tmpsize;
-  iSnailSizes[13]= tmpsize;
-  iSnailSizes[14]= tmpsize;
 
-  tmpsize= iround(SNAIL_SIZE5 * ScreenPixelRatio);
+  // the three original line widths, plus the low zoom fixed trail
+  const unsigned int thickSize = ApplySnailResize(iround(SNAIL_SIZE0 * ScreenPixelRatio), SnailScale);
+  const unsigned int mediumSize = ApplySnailResize(iround(SNAIL_SIZE5 * ScreenPixelRatio), SnailScale);
+  const unsigned int thinSize = ApplySnailResize(iround(SNAIL_SIZE7 * ScreenPixelRatio), SnailScale);
+  const unsigned int fixedSize = ApplySnailResize(iround(SNAIL_SIZEN * ScreenPixelRatio), SnailScale);
   #ifdef TESTBENCH
-  StartupStore(_T(". SNAIL[5]=%d\n"),tmpsize);
+  StartupStore(_T(". SNAIL sizes thick=%u medium=%u thin=%u fixed=%u\n"), thickSize, mediumSize, thinSize, fixedSize);
   #endif
-  tmpsize=ApplySnailResize(tmpsize,SnailScale);
-  #ifdef TESTBENCH
-  StartupStore(_T(". SNAIL[5]=%d scale=%d\n"),tmpsize,SnailScale-MAXSNAILRESIZE);
-  #endif
-  iSnailSizes[5]= tmpsize;
-  iSnailSizes[6]= tmpsize;
-  iSnailSizes[9]= tmpsize;
-  iSnailSizes[8]= tmpsize;
 
-  tmpsize= iround(SNAIL_SIZE7 * ScreenPixelRatio);
-  #ifdef TESTBENCH
-  StartupStore(_T(". SNAIL[7]=%d\n"),tmpsize);
-  #endif
-  tmpsize=ApplySnailResize(tmpsize,SnailScale);
-  #ifdef TESTBENCH
-  StartupStore(_T(". SNAIL[7]=%d scale=%d\n"),tmpsize,SnailScale-MAXSNAILRESIZE);
-  #endif
-  iSnailSizes[7]= tmpsize;
-
-  tmpsize= iround(SNAIL_SIZEN * ScreenPixelRatio);
-  #ifdef TESTBENCH
-  StartupStore(_T(". (N) SNAIL[15]=%d\n"),tmpsize);
-  #endif
-  tmpsize=ApplySnailResize(tmpsize,SnailScale);
-  #ifdef TESTBENCH
-  StartupStore(_T(". SNAIL[15]=%d scale=%d\n"),tmpsize,SnailScale-MAXSNAILRESIZE);
-  #endif
-  iSnailSizes[15]= tmpsize;
-
+  // line width by original class, unchanged: thin near zero, medium up to 1 m/s, thick above
+  auto SnailSize = [&](int legacy) {
+    const int d = std::abs(legacy - 7);
+    return (d == 0) ? thinSize : (d <= 2) ? mediumSize : thickSize;
+  };
 
   if (!IsDithered()||IsEinkColored()) {
 
     // COLORED SNAIL TRAIL
     //
-    hSnailColours[0] = RGB_BLACK;
-    hSnailColours[1] = RGB_INDIGO;
-    hSnailColours[2] = RGB_INDIGO;
-    hSnailColours[3] = RGB_BLUE;
-    hSnailColours[4] = RGB_BLUE;
-    hSnailColours[5] = RGB_LAKE;
-    hSnailColours[6] = RGB_LAKE;
-    hSnailColours[7] = RGB_GREY;
-    hSnailColours[8] = RGB_GREEN;
-    hSnailColours[9] = RGB_GREEN;
-    hSnailColours[10] = RGB_ORANGE;
-    hSnailColours[11] = RGB_ORANGE;
-    hSnailColours[12] = RGB_RED;
-    hSnailColours[13] = RGB_RED;
-    hSnailColours[14] = RGB_DARKRED;
+    // Each original colour sits at the centre of its band, and the colour fades
+    // linearly from one centre to the next: no more steps at the band limits.
+    struct ColorStop { double vario; LKColor color; };
+    static constexpr ColorStop stops[] = {
+      { -5.0,  RGB_BLACK },   // band above 4 m/s sink
+      { -3.0,  RGB_INDIGO },  // band 2..4
+      { -1.5,  RGB_BLUE },    // band 1..2
+      { -0.55, RGB_LAKE },    // band 0.1..1
+      {  0.0,  RGB_GREY },    // neutral
+      {  0.55, RGB_GREEN },   // band 0.1..1
+      {  1.5,  RGB_ORANGE },  // band 1..2
+      {  3.0,  RGB_RED },     // band 2..4
+      {  5.0,  RGB_DARKRED }  // band above 4 m/s
+    };
 
-    hSnailColours[15] = RGB_PETROL; // low zoom fixed color
+    auto Interpolate = [](double v) {
+      if (v <= stops[0].vario) {
+        return stops[0].color;
+      }
+      for (size_t i = 1; i < std::size(stops); ++i) {
+        if (v <= stops[i].vario) {
+          const auto& lo = stops[i - 1];
+          const auto& hi = stops[i];
+          const double t = (v - lo.vario) / (hi.vario - lo.vario);
+          return hi.color.MixColors(lo.color, t); // t * hi + (1 - t) * lo
+        }
+      }
+      return stops[std::size(stops) - 1].color;
+    };
 
-    for (int i = 0; i < NUMSNAILCOLORS + 1; i++) {
-      MapWindow::hSnailPens[i].Create(PEN_SOLID, iSnailSizes[i], hSnailColours[i]);
+    for (int i = 0; i < NUMSNAILCOLORS; i++) {
+      const double v = SnailVarioFromIndex(i);
+      // neutral band keeps the plain grey
+      const LKColor color = (std::fabs(v) < 0.1) ? RGB_GREY : Interpolate(v);
+      MapWindow::hSnailPens[i].Create(PEN_SOLID, SnailSize(SnailLegacyClass(v)), color);
     }
+    MapWindow::hSnailPens[SNAIL_FIXED_PEN].Create(PEN_SOLID, fixedSize, RGB_PETROL); // low zoom fixed color
 
   } else {
 
-    // DITHERED SNAIL TRAIL
+    // DITHERED SNAIL TRAIL: original discrete classes
     //
-    hSnailColours[0] = RGB_GREY;
-    hSnailColours[1] = RGB_GREY;
-    hSnailColours[2] = RGB_GREY;
-    hSnailColours[3] = RGB_GREY;
-    hSnailColours[4] = RGB_GREY;
-    hSnailColours[5] = RGB_GREY;
-    hSnailColours[6] = RGB_GREY;
-    hSnailColours[7] = RGB_WHITE;
-    hSnailColours[8] = RGB_BLACK;
-    hSnailColours[9] = RGB_RED;
-    hSnailColours[10] = RGB_RED;
-    hSnailColours[11] = RGB_RED;
-    hSnailColours[12] = RGB_BLACK;
-    hSnailColours[13] = RGB_BLACK;
-    hSnailColours[14] = RGB_BLACK;
-    hSnailColours[15] = RGB_BLACK;
+    static constexpr LKColor legacyColours[15] = {
+      RGB_GREY, RGB_GREY, RGB_GREY, RGB_GREY, RGB_GREY, RGB_GREY, RGB_GREY,
+      RGB_WHITE,
+      RGB_BLACK, RGB_RED, RGB_RED, RGB_RED, RGB_BLACK, RGB_BLACK, RGB_BLACK
+    };
 
-    MapWindow::hSnailPens[0].Create(PEN_DASH, iSnailSizes[0], hSnailColours[0]);
-    MapWindow::hSnailPens[1].Create(PEN_DASH, iSnailSizes[1], hSnailColours[1]);
-    MapWindow::hSnailPens[2].Create(PEN_DASH, iSnailSizes[2], hSnailColours[2]);
-    MapWindow::hSnailPens[3].Create(PEN_DASH, iSnailSizes[3], hSnailColours[3]);
-    MapWindow::hSnailPens[4].Create(PEN_DASH, iSnailSizes[4], hSnailColours[4]);
-    MapWindow::hSnailPens[5].Create(PEN_DASH, iSnailSizes[5], hSnailColours[5]);
-    MapWindow::hSnailPens[6].Create(PEN_DASH, iSnailSizes[6], hSnailColours[6]);
-    MapWindow::hSnailPens[7].Create(PEN_SOLID, iSnailSizes[7], hSnailColours[7]);
-    MapWindow::hSnailPens[8].Create(PEN_SOLID, iSnailSizes[8], hSnailColours[8]);
-    MapWindow::hSnailPens[9].Create(PEN_SOLID, iSnailSizes[9], hSnailColours[9]);
-    MapWindow::hSnailPens[10].Create(PEN_SOLID, iSnailSizes[10], hSnailColours[10]);
-    MapWindow::hSnailPens[11].Create(PEN_SOLID, iSnailSizes[11], hSnailColours[11]);
-    MapWindow::hSnailPens[12].Create(PEN_SOLID, iSnailSizes[12], hSnailColours[12]);
-    MapWindow::hSnailPens[13].Create(PEN_SOLID, iSnailSizes[13], hSnailColours[13]);
-    MapWindow::hSnailPens[14].Create(PEN_SOLID, iSnailSizes[14], hSnailColours[14]);
-    MapWindow::hSnailPens[15].Create(PEN_SOLID, iSnailSizes[15], hSnailColours[15]);
+    for (int i = 0; i < NUMSNAILCOLORS; i++) {
+      const int legacy = SnailLegacyClass(SnailVarioFromIndex(i));
+      const Pen::Style style = (legacy < 7) ? PEN_DASH : PEN_SOLID;
+      MapWindow::hSnailPens[i].Create(style, SnailSize(legacy), legacyColours[legacy]);
+    }
+    MapWindow::hSnailPens[SNAIL_FIXED_PEN].Create(PEN_SOLID, fixedSize, RGB_BLACK);
 
   }  // DITHERED
 

@@ -27,8 +27,8 @@
 
 // define max string length for substring search in airspace description
 #define EXT_SEARCH_SIZE 1024
-// Do not change, it is fixed in AddSnailPoint.
-#define NUMSNAILCOLORS 15
+// Number of trail colours: continuous vario scale, see SnailTrailColor.h
+#define NUMSNAILCOLORS 201
 
 // arbitrary, for setting a limit
 #define MAX_NMEA_LEN		256

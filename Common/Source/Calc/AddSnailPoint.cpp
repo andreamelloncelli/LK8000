@@ -7,6 +7,7 @@
 */
 
 #include "externs.h"
+#include "SnailTrailColor.h"
 
 
 
@@ -81,39 +82,24 @@ _skipout:
   else
 	tvario = (float)(Calculated->NettoVario) ;
 
-  float offval=1.0;
-  int usecol;
-
-  if (tvario<0) offval=-1;
-  const float useval=fabs(tvario);
-
   if (ISCAR) {
-	// vario values for CAR mode are 5 times more sensibles
-	if (useval <=0.1 ) {; usecol=1; goto go_setcolor; }
-	if (useval <=0.2 ) {; usecol=2; goto go_setcolor; }
-	if (useval <=0.3 ) {; usecol=3; goto go_setcolor; }
-	if (useval <=0.4 ) {; usecol=4; goto go_setcolor; }
-	if (useval <=0.6 ) {; usecol=5; goto go_setcolor; }
-	if (useval <=0.8 ) {; usecol=6; goto go_setcolor; }
-	usecol=7; // 7th : 1ms and up
-	goto go_setcolor;
+	// vario values for CAR mode are 5 times more sensibles: keep the original
+	// classes and use the representative vario of each one.
+	const float useval = fabs(tvario);
+	int usecol;
+	if (useval <=0.1 ) usecol=1;
+	else if (useval <=0.2 ) usecol=2;
+	else if (useval <=0.3 ) usecol=3;
+	else if (useval <=0.4 ) usecol=4;
+	else if (useval <=0.6 ) usecol=5;
+	else if (useval <=0.8 ) usecol=6;
+	else usecol=7; // 7th : 1ms and up
+	const double v = SnailVarioFromLegacyClass(usecol);
+	tvario = (tvario < 0) ? -v : v;
   }
 
-  // Normal NON-CAR mode
-  if ( useval <0.1 ) {
-	usecol=0;
-	goto go_setcolor;
-  }
-  if (useval <=0.5 ) {; usecol=1; goto go_setcolor; }
-  if (useval <=1.0 ) {; usecol=2; goto go_setcolor; }
-  if (useval <=1.5 ) {; usecol=3; goto go_setcolor; }
-  if (useval <=2.0 ) {; usecol=4; goto go_setcolor; }
-  if (useval <=3.0 ) {; usecol=5; goto go_setcolor; }
-  if (useval <=4.0 ) {; usecol=6; goto go_setcolor; }
-  usecol=7; // 7th : 4ms and up
-
-go_setcolor:
-    SnailTrail[SnailNext].Colour = 7+(short int)(usecol*offval);
+    // continuous colour scale, see SnailTrailColor.h
+    SnailTrail[SnailNext].Colour = SnailIndexFromVario(tvario);
     SnailTrail[SnailNext].Circling = Calculated->Circling;
 
     SnailNext ++;

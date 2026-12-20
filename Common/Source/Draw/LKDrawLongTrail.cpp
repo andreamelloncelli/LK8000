@@ -7,6 +7,7 @@
  */
 
 #include "externs.h"
+#include "SnailTrailColor.h"
 #include "ScreenProjection.h"
 
 
@@ -49,7 +50,7 @@ void MapWindow::LKDrawLongTrail( LKSurface& Surface, const RECT& rc, const Scree
 
     polyline_iterator = std::next(polyline_iterator);
 
-    const auto oldPen = Surface.SelectObject(hSnailPens[3]); // blue color
+    const auto oldPen = Surface.SelectObject(hSnailPens[SnailIndexFromVario(-1.5)]); // blue color
 
     while(cur_iterator != end_iterator) {
 

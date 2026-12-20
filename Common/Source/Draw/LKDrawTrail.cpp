@@ -8,6 +8,7 @@
 
 
 #include "externs.h"
+#include "SnailTrailColor.h"
 #include "ScreenProjection.h"
 
 
@@ -56,7 +57,7 @@ void MapWindow::LKDrawTrail(LKSurface& Surface, const RECT& rc, const ScreenProj
         
     ScreenPoint* polyline_iterator = &snail_polyline[0];
 
-    unsigned short prev_color = 15; // fixed pen for low zoom snail trail
+    unsigned short prev_color = SNAIL_FIXED_PEN; // fixed pen for low zoom snail trail
     if(use_colors) {
         prev_color = cur_iterator->Colour;
     }
