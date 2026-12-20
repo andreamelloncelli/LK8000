@@ -139,3 +139,45 @@ void SnailTrail_Delete(void) {
   std::for_each(std::begin(MapWindow::hSnailPens), std::end(MapWindow::hSnailPens), std::bind(&LKPen::Release, _1) );
 
 }
+
+#ifndef DOCTEST_CONFIG_DISABLE
+#include <doctest/doctest.h>
+
+TEST_CASE("Snail trail colour scale") {
+
+  SUBCASE("index and vario round trip") {
+    CHECK(SnailIndexFromVario(0) == SNAIL_ZERO_INDEX);
+    CHECK(SnailVarioFromIndex(SNAIL_ZERO_INDEX) == 0);
+    CHECK(SnailIndexFromVario(1.5) == SNAIL_ZERO_INDEX + 30);
+    CHECK(SnailVarioFromIndex(SnailIndexFromVario(-2.0)) == doctest::Approx(-2.0));
+    // saturated beyond +/- 5 m/s, always a valid pen
+    CHECK(SnailIndexFromVario(12) == NUMSNAILCOLORS - 1);
+    CHECK(SnailIndexFromVario(-12) == 0);
+  }
+
+  SUBCASE("1.9 and 2.1 m/s are close but no longer equal") {
+    const int i19 = SnailIndexFromVario(1.9);
+    const int i21 = SnailIndexFromVario(2.1);
+    CHECK(i19 != i21);
+    CHECK(i21 - i19 == 4); // 0.2 m/s apart, 0.05 m/s per step
+  }
+
+  SUBCASE("original classes are unchanged") {
+    // used for line width and dithered screens: same thresholds as before
+    CHECK(SnailLegacyClass(0.05) == 7);  // neutral
+    CHECK(SnailLegacyClass(0.3) == 8);   // 0.1 .. 0.5
+    CHECK(SnailLegacyClass(1.0) == 9);   // 0.5 .. 1.0
+    CHECK(SnailLegacyClass(1.9) == 11);  // 1.5 .. 2.0
+    CHECK(SnailLegacyClass(2.1) == 12);  // 2.0 .. 3.0
+    CHECK(SnailLegacyClass(4.5) == 14);  // above 4
+    CHECK(SnailLegacyClass(-0.3) == 6);
+    CHECK(SnailLegacyClass(-4.5) == 0);
+  }
+
+  SUBCASE("thin neutral line keeps its |v| < 0.1 band") {
+    CHECK(SnailLegacyClass(SnailVarioFromIndex(SnailIndexFromVario(0.09))) == 7);
+    CHECK(SnailLegacyClass(SnailVarioFromIndex(SnailIndexFromVario(-0.09))) == 7);
+    CHECK(SnailLegacyClass(SnailVarioFromIndex(SnailIndexFromVario(0.11))) == 8);
+  }
+}
+#endif
