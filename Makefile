@@ -1295,6 +1295,7 @@ DLGS	:=\
 
 TRACKING := \
 	$(SRC)/SoarSync/FlightIndex.cpp \
+	$(SRC)/SoarSync/DevicePairing.cpp \
 	$(SRC_TRACKING)/Tracking.cpp \
 	$(SRC_TRACKING)/TrackingSettings.cpp \
 	$(SRC_TRACKING)/LiveTrack24V1Handler.cpp \

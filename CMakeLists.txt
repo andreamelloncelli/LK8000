@@ -834,6 +834,7 @@ add_library( LK8000 SHARED
 	Common/Source/Tracking/LiveTrack24V2Handler.cpp
 	Common/Source/Tracking/Tracking.cpp
     Common/Source/SoarSync/FlightIndex.cpp
+    Common/Source/SoarSync/DevicePairing.cpp
     Common/Source/Tracking/TrackingSettings.cpp
     Common/Source/Tracking/SkylinesGlue.cpp
     Common/Source/Tracking/FFVLTracking.cpp
