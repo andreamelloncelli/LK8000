@@ -105,7 +105,7 @@ void PairingSession::Work() {
   }
   if (Stopped()) {
     if (forget) {
-      forget();  // cancelled while saving
+      forget(pairing.tokens());  // cancelled while saving
     }
     GiveBack();
     return;
@@ -163,7 +163,7 @@ TEST_CASE("SoarSync pairing session") {
     stored = true;
     return true;
   };
-  auto forget = [&]() { stored = false; };
+  auto forget = [&](const Tokens&) { stored = false; };
 
   SUBCASE("connected after one pending poll, tokens saved then cleared from memory") {
     Transport fake = [&](const std::string& url, const std::string& body) -> std::string {

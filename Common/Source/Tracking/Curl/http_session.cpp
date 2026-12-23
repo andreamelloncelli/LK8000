@@ -9,6 +9,7 @@
  * Created on February 18, 2024
  */
 #include "http_session.h"
+#include <mutex>
 #include <stdexcept>
 #include <format>
 #include "../../../Header/Defines.h"
@@ -24,12 +25,15 @@
 #endif
 
 http_session::http_session() {
-  curl_global_init(CURL_GLOBAL_DEFAULT);
+  // Once per process: sessions now live on several threads (tracking, SoarSync),
+  // and init/cleanup are not thread safe on every libcurl build.
+  static std::once_flag curl_init;
+  std::call_once(curl_init, []() {
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+  });
 }
 
-http_session::~http_session() {
-  curl_global_cleanup();
-}
+http_session::~http_session() = default;
 
 namespace {
 
@@ -75,7 +79,8 @@ const std::string& android_ca_bundle() {
 const char* kobo_ca_file() {
   static const char* file = []() -> const char* {
     for (const char* path : {"/etc/ssl/certs/ca-certificates.crt", "/etc/ssl/cert.pem",
-                             "/mnt/onboard/LK8000/_System/cacert.pem"}) {
+                             // last: on the USB partition, so whoever holds the e-reader can change it
+      "/mnt/onboard/LK8000/_System/cacert.pem"}) {
       if (access(path, R_OK) == 0) {
         return path;
       }
@@ -85,6 +90,19 @@ const char* kobo_ca_file() {
   return file;
 }
 #endif
+
+// Strict mode: stop the transfer past 64 KB, also for answers without Content-Length.
+constexpr size_t strict_max_answer = 64 * 1024;
+
+size_t data_write_to_string_capped(void* buf, size_t size, size_t nmemb, void* userp) {
+  auto& data = *static_cast<std::string*>(userp);
+  const size_t bytes = size * nmemb;
+  if (data.size() + bytes > strict_max_answer) {
+    return 0;  // makes curl abort with CURLE_WRITE_ERROR
+  }
+  data.append(static_cast<char*>(buf), bytes);
+  return bytes;
+}
 
 bool curl_version_ssl() {
   curl_version_info_data *data = curl_version_info(CURLVERSION_NOW);
@@ -142,7 +160,9 @@ std::string http_session::request_impl(const std::string& url, const optional_st
       curl.setopt(CURLOPT_SSL_VERIFYPEER, 1L);
       curl.setopt(CURLOPT_SSL_VERIFYHOST, 2L);
       // answers of the sync API are small
-      curl.setopt(CURLOPT_MAXFILESIZE, 64L * 1024L);
+      curl.setopt(CURLOPT_MAXFILESIZE, static_cast<long>(strict_max_answer));
+      // no SIGALRM for DNS timeouts: several threads use curl, and Kobo's has no threaded resolver
+      curl.setopt(CURLOPT_NOSIGNAL, 1L);
 #ifdef ANDROID
       const std::string& bundle = android_ca_bundle();
       curl_blob blob = {const_cast<char*>(bundle.data()), bundle.size(), CURL_BLOB_COPY};
@@ -158,7 +178,7 @@ std::string http_session::request_impl(const std::string& url, const optional_st
     }
 
     std::string response;
-    curl.setopt(CURLOPT_WRITEFUNCTION, data_write_to_string);
+    curl.setopt(CURLOPT_WRITEFUNCTION, strict() ? data_write_to_string_capped : data_write_to_string);
     curl.setopt(CURLOPT_WRITEDATA, &response);
 
     // Set timeout to prevent indefinite hangs during shutdown

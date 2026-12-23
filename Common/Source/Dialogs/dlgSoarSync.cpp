@@ -42,9 +42,10 @@ std::shared_ptr<PairingSession> session;
 
 std::string server_address;
 std::string link_path;           // where the device's link is kept, found once per screen
-std::optional<StoredLink> stored;  // cached: read from disk on open and after each change
+std::optional<StoredLink> stored;  // cached: read from disk on open and after each change; reset on close
 std::optional<QrMatrix> qr;      // drawn once per new code, e-ink friendly
 std::string shown_link;
+bool reloaded_after_pairing = false;
 std::string shown_status;
 std::string shown_code;
 bool shown_connected = false;
@@ -111,8 +112,9 @@ std::string StatusText(const PairingSession::View& view) {
 void Update(WndForm* form) {
   ReapFinished();
   const PairingSession::View view = session ? session->Snapshot() : PairingSession::View{};
-  if (view.state == State::Connected && !stored) {
-    ReloadLink();  // the pairing just saved the link
+  if (view.state == State::Connected && !stored && !reloaded_after_pairing) {
+    reloaded_after_pairing = true;  // the pairing just saved the link: read it once
+    ReloadLink();
   }
   const bool waiting = view.state == State::WaitingForPilot && !view.user_code.empty();
 
@@ -222,7 +224,14 @@ void OnConnectClicked(WndButton* button) {
       [path](const std::string& origin, const Tokens& tokens) {
         return SaveLink(path, {origin, tokens.refresh_token, tokens.account_name});
       },
-      [path]() { ForgetLink(path); });
+      [path](const Tokens& tokens) {
+        // only the link this pairing wrote: never one saved by a newer pairing
+        auto link = LoadLink(path);
+        if (link && link->refresh_token == tokens.refresh_token) {
+          ForgetLink(path);
+        }
+      });
+  reloaded_after_pairing = false;
   Adopt(session);
   Update(form);
 }
@@ -277,6 +286,7 @@ void dlgSoarSyncShowModal() {
     session->Cancel();
   }
   session.reset();
+  stored.reset();  // the refresh token leaves memory with the screen
   ReapFinished();
 }
 

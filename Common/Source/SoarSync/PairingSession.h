@@ -33,7 +33,7 @@ class PairingSession final : public Job {
   // Called from the job's thread with tokens to keep; returns false when they could not be stored.
   using Save = std::function<bool(const std::string& origin, const Tokens& tokens)>;
   // Undoes Save when the pilot cancelled while it ran.
-  using Forget = std::function<void()>;
+  using Forget = std::function<void(const Tokens& tokens)>;
 
   struct View {
     DevicePairing::State state = DevicePairing::State::Idle;

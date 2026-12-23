@@ -31,12 +31,20 @@ class Job : public Thread {
 
  private:
   void Run() final {
-    Work();
+    try {
+      Work();
+    }
+    catch (...) {
+      // a failed sync must never take the flight computer down
+    }
     finished.store(true, std::memory_order_release);
   }
 
   std::atomic<bool> finished{false};
 };
+
+// Adopt, ReapFinished and StopAll are called from the UI thread only
+// (Thread::Join must be called by the thread that started the job).
 
 // Starts the job and keeps it until it has finished and been joined.
 void Adopt(std::shared_ptr<Job> job);
