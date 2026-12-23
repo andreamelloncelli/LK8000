@@ -77,6 +77,7 @@ class DevicePairing {
   const std::string& reason() const { return reason_; }
   const Tokens& tokens() const { return tokens_; }
   std::chrono::seconds interval() const { return interval_; }
+  Clock::time_point next_poll() const { return next_poll_; }
 
  private:
   void Fail(std::string reason);
