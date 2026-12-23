@@ -24,6 +24,8 @@ jmethodID LK8000Activity::release_multicast_lock_method;
 jmethodID LK8000Activity::detect_keyboard_method;
 jmethodID LK8000Activity::get_clipboard_text_method;
 jmethodID LK8000Activity::set_clipboard_text_method;
+jmethodID LK8000Activity::open_url_method;
+jmethodID LK8000Activity::get_private_files_dir_method;
 
 LK8000Activity* LK8000Activity::activity_instance = nullptr;
 
@@ -53,6 +55,12 @@ void LK8000Activity::Initialise(JNIEnv *env, jobject obj) {
 
   release_multicast_lock_method = env->GetMethodID(cls, "releaseMulticastLock", "()V");
   assert(release_multicast_lock_method);
+
+  open_url_method = env->GetMethodID(cls, "openUrl", "(Ljava/lang/String;)V");
+  assert(open_url_method);
+
+  get_private_files_dir_method = env->GetMethodID(cls, "getPrivateFilesDir", "()Ljava/lang/String;");
+  assert(get_private_files_dir_method);
 
   assert(activity_instance == nullptr); // memory leak;
   activity_instance = new LK8000Activity(env, obj);
@@ -228,4 +236,23 @@ extern "C"
 JNIEXPORT void JNICALL
 Java_org_LK8000_LK8000_setUniqueDeviceId(JNIEnv *env, jobject thiz, jlong id) {
   android_unique_device_id = EncodeDeviceId(static_cast<uint64_t>(id));
+}
+
+void LK8000Activity::OpenUrl(const std::string& url) {
+  if (url.rfind("https://", 0) != 0) {
+    return;
+  }
+  JNIEnv *env = Java::GetEnv();
+  Java::String stringUrl(env, url.c_str());
+  env->CallVoidMethod(obj, open_url_method, stringUrl.Get());
+}
+
+std::string LK8000Activity::GetPrivateFilesDir() {
+  std::string path;
+  JNIEnv *env = Java::GetEnv();
+  auto str = static_cast<jstring>(env->CallObjectMethod(obj, get_private_files_dir_method));
+  if (str) {
+    path = Java::String::ToString(env, str);
+  }
+  return path;
 }

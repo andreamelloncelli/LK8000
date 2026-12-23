@@ -25,6 +25,8 @@ class LK8000Activity {
   static jmethodID set_clipboard_text_method;
   static jmethodID acquire_multicast_lock_method;
   static jmethodID release_multicast_lock_method;
+  static jmethodID open_url_method;
+  static jmethodID get_private_files_dir_method;
   static LK8000Activity *activity_instance;
 
 
@@ -73,6 +75,12 @@ public:
 
   void AcquireMulticastLock();
   void ReleaseMulticastLock();
+
+  // Opens an https link in the browser; other schemes are ignored.
+  void OpenUrl(const std::string& url);
+
+  // App-private folder (Context.getFilesDir): not visible to other apps or to the file provider.
+  std::string GetPrivateFilesDir();
 };
 
 

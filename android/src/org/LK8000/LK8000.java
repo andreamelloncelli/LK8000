@@ -677,4 +677,22 @@ public class LK8000 extends Activity {
     	e.printStackTrace();
     }
   }
+
+  void openUrl(String url) {
+    try {
+      if (url != null && url.startsWith("https://")) {
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(intent);
+      }
+    }
+    catch(Exception e) {
+      e.printStackTrace();
+    }
+  }
+
+  String getPrivateFilesDir() {
+    return getFilesDir().getAbsolutePath();
+  }
 }
