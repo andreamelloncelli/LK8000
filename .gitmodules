@@ -10,3 +10,6 @@
 [submodule "lib/fifo_map"]
 	path = lib/fifo_map
 	url = https://github.com/nlohmann/fifo_map.git
+[submodule "lib/qrcodegen"]
+	path = lib/qrcodegen
+	url = https://github.com/nayuki/QR-Code-generator.git

@@ -582,6 +582,12 @@ Some of them are also copyright owners of LK, some are not. Never mind.
  Fabian Berstecher <fabian.berstecher@rbe-avionik.de>
 
 
+[Third-party code]
+
+QR Code generator library, Copyright (c) Project Nayuki, MIT License,
+https://www.nayuki.io/page/qr-code-generator-library (lib/qrcodegen)
+
+
 [GPL LICENCE]  
 
 This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation; 

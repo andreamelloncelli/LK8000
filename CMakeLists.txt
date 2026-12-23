@@ -835,6 +835,8 @@ add_library( LK8000 SHARED
 	Common/Source/Tracking/Tracking.cpp
     Common/Source/SoarSync/FlightIndex.cpp
     Common/Source/SoarSync/DevicePairing.cpp
+    Common/Source/SoarSync/QrMatrix.cpp
+    Common/Source/SoarSync/QrCodeGen.cpp
     Common/Source/Tracking/TrackingSettings.cpp
     Common/Source/Tracking/SkylinesGlue.cpp
     Common/Source/Tracking/FFVLTracking.cpp
@@ -947,6 +949,7 @@ target_include_directories( LK8000 PRIVATE
     lib/doctest
     lib/glm
     lib/json/include
+    lib/qrcodegen/cpp
 )
 
 target_link_libraries(LK8000 PRIVATE

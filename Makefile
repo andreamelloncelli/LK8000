@@ -535,6 +535,7 @@ INCLUDES	+= -I$(SRC)/Library
 INCLUDES	+= -I$(SRC)/xcs
 INCLUDES	+= -Ilib/doctest
 INCLUDES	+= -Ilib/json/include
+INCLUDES	+= -Ilib/qrcodegen/cpp
 
 ifeq ($(GLES2),y)
  INCLUDES	+=  -Ilib/glm
@@ -1296,6 +1297,8 @@ DLGS	:=\
 TRACKING := \
 	$(SRC)/SoarSync/FlightIndex.cpp \
 	$(SRC)/SoarSync/DevicePairing.cpp \
+	$(SRC)/SoarSync/QrMatrix.cpp \
+	$(SRC)/SoarSync/QrCodeGen.cpp \
 	$(SRC_TRACKING)/Tracking.cpp \
 	$(SRC_TRACKING)/TrackingSettings.cpp \
 	$(SRC_TRACKING)/LiveTrack24V1Handler.cpp \
