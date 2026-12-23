@@ -14,7 +14,6 @@
 
 #include <memory>
 #include <optional>
-#include <thread>
 #include "externs.h"
 #include "WindowControls.h"
 #include "dlgTools.h"
@@ -22,10 +21,10 @@
 #include "LKLanguage.h"
 #include "LKObjects.h"
 #include "SoarSync/DevicePairing.h"
+#include "SoarSync/Jobs.h"
 #include "SoarSync/PairingSession.h"
 #include "SoarSync/QrMatrix.h"
 #include "SoarSync/TokenStore.h"
-#include "Tracking/http_session.h"
 #ifdef ANDROID
 #include "Android/LK8000Activity.h"
 #include "Android/Main.hpp"
@@ -37,11 +36,13 @@ using State = DevicePairing::State;
 
 namespace {
 
-// Outlives the screen: closing it cancels the pairing without waiting for the network.
-std::unique_ptr<PairingSession> session;
+// Owned by the job list (SoarSync/Jobs), which joins it only once it has ended:
+// the screen never waits for the network, and shutdown stops it.
+std::shared_ptr<PairingSession> session;
 
 std::string server_address;
 std::string link_path;           // where the device's link is kept, found once per screen
+std::optional<StoredLink> stored;  // cached: read from disk on open and after each change
 std::optional<QrMatrix> qr;      // drawn once per new code, e-ink friendly
 std::string shown_link;
 std::string shown_status;
@@ -58,14 +59,13 @@ std::string DeviceName() {
 #endif
 }
 
-void RevokeInBackground(StoredLink link) {
+void RevokeInBackground(const StoredLink& link) {
   // Best effort, never blocks the screen; the token is already forgotten locally.
-  std::thread([link = std::move(link)]() {
-    http_session http;
-    http.set_strict(true);
-    http.post(link.origin + std::string(kRevokePath), "token=" + FormEncode(link.refresh_token),
-              std::string("application/x-www-form-urlencoded"));
-  }).detach();
+  Adopt(std::make_shared<RevokeJob>(link.origin, link.refresh_token));
+}
+
+void ReloadLink() {
+  stored = LinkFor(link_path, server_address);
 }
 
 // Repaints only what changed: an e-ink screen flashes on every refresh.
@@ -89,7 +89,7 @@ void SetCaption(WndForm* form, const TCHAR* name, const TCHAR* caption) {
 std::string StatusText(const PairingSession::View& view) {
   switch (view.state) {
     case State::WaitingForPilot:
-      return view.user_code.empty() ? to_utf8(MsgToken<2533>()) : to_utf8(MsgToken<2534>());
+      return to_utf8(MsgToken<2534>());
     case State::Connected:
       return to_utf8(MsgToken<2535>()) + " " + view.account_name;
     case State::Denied:
@@ -102,18 +102,24 @@ std::string StatusText(const PairingSession::View& view) {
     default:
       break;
   }
-  auto link = LinkFor(link_path, server_address);
-  return link ? to_utf8(MsgToken<2535>()) + " " + link->account_name : to_utf8(MsgToken<2532>());
+  if (view.contacting) {
+    return to_utf8(MsgToken<2533>());
+  }
+  return stored ? to_utf8(MsgToken<2535>()) + " " + stored->account_name : to_utf8(MsgToken<2532>());
 }
 
 void Update(WndForm* form) {
+  ReapFinished();
   const PairingSession::View view = session ? session->Snapshot() : PairingSession::View{};
+  if (view.state == State::Connected && !stored) {
+    ReloadLink();  // the pairing just saved the link
+  }
   const bool waiting = view.state == State::WaitingForPilot && !view.user_code.empty();
 
   SetText(form, _T("prpStatus"), StatusText(view), shown_status);
   SetText(form, _T("prpCode"), waiting ? view.user_code : std::string(), shown_code);
 
-  const bool connected = LinkFor(link_path, server_address).has_value();
+  const bool connected = stored.has_value();
   if (connected != shown_connected) {
     shown_connected = connected;
     SetCaption(form, _T("cmdConnect"), connected ? MsgToken<2530>() : MsgToken<2529>());
@@ -175,6 +181,7 @@ void OnServer(DataField* sender, DataField::DataAccessKind_t mode) {
     case DataField::daPut:
     case DataField::daChange:
       server_address = to_utf8(sender->GetAsString());
+      ReloadLink();  // a link belongs to one server
       break;
     default:
       break;
@@ -185,9 +192,11 @@ void OnConnectClicked(WndButton* button) {
   WndForm* form = button->GetParentWndForm();
   const std::string path = link_path;
 
-  if (auto link = LinkFor(path, server_address)) {
+  if (stored) {
     ForgetLink(path);
-    RevokeInBackground(std::move(*link));
+    RevokeInBackground(*stored);
+    stored.reset();
+    session.reset();
     Update(form);
     return;
   }
@@ -201,18 +210,20 @@ void OnConnectClicked(WndButton* button) {
   SaveServer(server_address);
 
   if (session) {
-    session->StopAndJoin();
+    session->Cancel();  // the job list joins it once it has ended
   }
   // A link to another server is replaced: only one account and server at a time.
   if (auto old = LoadLink(path)) {
     ForgetLink(path);
-    RevokeInBackground(std::move(*old));
+    RevokeInBackground(*old);
   }
-  session = std::make_unique<PairingSession>(*server, DeviceName(),
+  session = std::make_shared<PairingSession>(
+      *server, DeviceName(),
       [path](const std::string& origin, const Tokens& tokens) {
-        SaveLink(path, {origin, tokens.refresh_token, tokens.account_name});
-      });
-  session->Start();
+        return SaveLink(path, {origin, tokens.refresh_token, tokens.account_name});
+      },
+      [path]() { ForgetLink(path); });
+  Adopt(session);
   Update(form);
 }
 
@@ -246,6 +257,7 @@ void dlgSoarSyncShowModal() {
 
   server_address = LoadServer();
   link_path = LinkPath();
+  ReloadLink();
   shown_link.clear();
   shown_status = "-";
   shown_code = "-";
@@ -260,10 +272,12 @@ void dlgSoarSyncShowModal() {
   form->SetTimerNotify(500, OnTimer);
   form->ShowModal();
 
-  // Closing the screen while waiting ends the pairing; nothing is stored.
-  if (session && session->Snapshot().state == State::WaitingForPilot) {
+  // Closing the screen ends a pairing that has not finished; nothing is stored.
+  if (session && session->Snapshot().state != State::Connected) {
     session->Cancel();
   }
+  session.reset();
+  ReapFinished();
 }
 
 #endif  // UNICODE

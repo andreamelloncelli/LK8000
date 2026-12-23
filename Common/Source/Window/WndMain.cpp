@@ -38,6 +38,7 @@
 #include "ChangeScreen.h"
 #include "IO/Async/GlobalIOThread.hpp"
 #include "Tracking/Tracking.h"
+#include "SoarSync/Jobs.h"
 #include "OS/Sleep.h"
 
 WndMain::WndMain() : WndMainBase(), _MouseButtonDown(), _isRunning() {
@@ -140,6 +141,7 @@ void BeforeShutdown(void) {
   UnlockTerrainDataGraphics();
 
   tracking::DeInitialize();
+  soarsync::StopAll();
   DeinitialiseIOThread();
 
   CloseFlightDataRecorder();

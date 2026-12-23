@@ -38,6 +38,9 @@ bool ForgetLink(const std::string& path);
 std::optional<StoredLink> LinkFor(const std::string& path, std::string_view origin);
 
 // Where the link lives on this system; empty when there is no private folder.
+// On Kobo the LK8000 folder is on the FAT partition shared over USB, where
+// file permissions do not apply: whoever holds the e-reader can copy the token.
+// Its scope is only adding flights, and it can be revoked from My devices.
 std::string LinkPath();
 
 // Server address chosen by the pilot, kept next to the link; the default when none.

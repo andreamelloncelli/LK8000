@@ -11,17 +11,28 @@
 
 namespace soarsync {
 
-PairingSession::PairingSession(std::string origin, std::string device_name, OnConnected on_connected,
+std::string PostForm(const std::optional<Transport>& transport, const std::string& url, const std::string& body) {
+  if (transport) {
+    return (*transport)(url, body);
+  }
+  http_session http;
+  http.set_strict(true);
+  return http.post(url, body, std::string("application/x-www-form-urlencoded"));
+}
+
+PairingSession::PairingSession(std::string origin, std::string device_name, Save save, Forget forget,
                                std::optional<Transport> transport)
-    : Thread("SoarSyncPairing"),
+    : Job("SoarSyncPairing"),
       origin(std::move(origin)),
       device_name(std::move(device_name)),
-      on_connected(std::move(on_connected)),
+      save(std::move(save)),
+      forget(std::move(forget)),
       transport(std::move(transport)),
       pairing(this->origin) {}
 
 PairingSession::~PairingSession() {
-  StopAndJoin();
+  Cancel();
+  Join();
 }
 
 void PairingSession::Cancel() {
@@ -31,9 +42,10 @@ void PairingSession::Cancel() {
   cv.notify_all();
 }
 
-void PairingSession::StopAndJoin() {
-  Cancel();
-  Join();
+bool PairingSession::Stopped() const {
+  return WithLock(mtx, [&]() {
+    return stop;
+  });
 }
 
 PairingSession::View PairingSession::Snapshot() const {
@@ -42,8 +54,9 @@ PairingSession::View PairingSession::Snapshot() const {
   });
 }
 
-void PairingSession::Publish() {
-  View next{pairing.state(), pairing.user_code(), pairing.link(), pairing.tokens().account_name, pairing.reason()};
+void PairingSession::Publish(bool contacting) {
+  View next{pairing.state(), contacting, pairing.user_code(), pairing.link(), pairing.tokens().account_name,
+            pairing.reason()};
   WithLock(mtx, [&]() {
     view = std::move(next);
   });
@@ -58,24 +71,21 @@ bool PairingSession::WaitUntil(Clock::time_point when) {
 }
 
 std::string PairingSession::Post(std::string_view path, const std::string& body) {
-  const std::string url = origin + std::string(path);
-  if (transport) {
-    return (*transport)(url, body);
-  }
-  static thread_local std::optional<http_session> session;
-  if (!session) {
-    session.emplace();
-    session->set_strict(true);
-  }
-  return session->post(url, body, std::string("application/x-www-form-urlencoded"));
+  return PostForm(transport, origin + std::string(path), body);
 }
 
-void PairingSession::Run() {
+void PairingSession::GiveBack() {
+  Post(kRevokePath, "token=" + FormEncode(pairing.tokens().refresh_token));
+  pairing.ClearTokens();
+}
+
+void PairingSession::Work() {
+  Publish(true);
   pairing.OnAuthorizeAnswer(Post(kAuthorizePath, AuthorizeBody(device_name)), Clock::now());
   Publish();
   while (pairing.state() == DevicePairing::State::WaitingForPilot) {
     if (!WaitUntil(pairing.next_poll())) {
-      return;  // cancelled while waiting: the grant just expires on the server
+      return;  // cancelled: the grant just expires on the server
     }
     pairing.OnPollAnswer(Post(kTokenPath, TokenBody(pairing.device_code())), Clock::now());
     Publish();
@@ -83,17 +93,30 @@ void PairingSession::Run() {
   if (pairing.state() != DevicePairing::State::Connected) {
     return;
   }
-  const bool cancelled = WithLock(mtx, [&]() {
-    return stop;
-  });
-  if (cancelled) {
-    // tokens arrived after Cancel: give them back, keep nothing
-    Post(kRevokePath, "token=" + FormEncode(pairing.tokens().refresh_token));
+  if (Stopped()) {
+    GiveBack();  // tokens arrived after Cancel: keep nothing
     return;
   }
-  if (on_connected) {
-    on_connected(origin, pairing.tokens());
+  if (!save || !save(origin, pairing.tokens())) {
+    GiveBack();  // a token nobody can use must not stay valid on the server
+    pairing.Fail("storage");
+    Publish();
+    return;
   }
+  if (Stopped()) {
+    if (forget) {
+      forget();  // cancelled while saving
+    }
+    GiveBack();
+    return;
+  }
+  pairing.ClearTokens();
+  Publish();
+}
+
+void RevokeJob::Work() {
+  PostForm(transport, origin + std::string(kRevokePath), "token=" + FormEncode(token));
+  token.clear();
 }
 
 }  // namespace soarsync
@@ -102,7 +125,6 @@ void PairingSession::Run() {
 #include <doctest/doctest.h>
 #include <atomic>
 #include <thread>
-#include <vector>
 
 using namespace soarsync;
 
@@ -115,6 +137,8 @@ std::string AuthorizeAnswer(int interval) {
          std::to_string(interval) + "}";
 }
 
+const char* kTokens = R"({"access_token":"a","refresh_token":"r","account_name":"pilot-01"})";
+
 template <typename Predicate>
 bool Eventually(Predicate done) {
   for (int i = 0; i < 400 && !done(); ++i) {
@@ -123,76 +147,117 @@ bool Eventually(Predicate done) {
   return done();
 }
 
+bool IsUrl(const std::string& url, std::string_view path) {
+  return url == kServer + std::string(path);
+}
+
 }  // namespace
 
 TEST_CASE("SoarSync pairing session") {
-  std::vector<std::string> calls;
-  Mutex calls_mtx;
   std::atomic<int> polls{0};
   std::atomic<bool> stored{false};
+  std::atomic<bool> revoked{false};
+  auto save_ok = [&](const std::string& origin, const Tokens& tokens) {
+    CHECK(origin == kServer);
+    CHECK(tokens.refresh_token == "r");
+    stored = true;
+    return true;
+  };
+  auto forget = [&]() { stored = false; };
 
-  SUBCASE("connected after one pending poll, tokens handed over once") {
-    PairingSession::Transport fake = [&](const std::string& url, const std::string& body) -> std::string {
-      WithLock(calls_mtx, [&]() { calls.push_back(url); });
-      if (url == kServer + std::string(kAuthorizePath)) {
+  SUBCASE("connected after one pending poll, tokens saved then cleared from memory") {
+    Transport fake = [&](const std::string& url, const std::string& body) -> std::string {
+      if (IsUrl(url, kAuthorizePath)) {
         CHECK(body.find("device_name=Kobo+Clara") != std::string::npos);
         return AuthorizeAnswer(1);
       }
-      return ++polls < 2 ? R"({"error":"authorization_pending"})"
-                         : R"({"access_token":"a","refresh_token":"r","account_name":"pilot-01"})";
+      return ++polls < 2 ? R"({"error":"authorization_pending"})" : kTokens;
     };
-    PairingSession session(kServer, "Kobo Clara", [&](const std::string& origin, const Tokens& tokens) {
-      CHECK(origin == kServer);
-      CHECK(tokens.refresh_token == "r");
-      stored = true;
-    }, fake);
-    session.Start();
-    CHECK(Eventually([&]() { return session.Snapshot().state == DevicePairing::State::Connected; }));
-    CHECK(Eventually([&]() { return stored.load(); }));
-    CHECK(session.Snapshot().account_name == "pilot-01");
-    session.StopAndJoin();
+    auto session = std::make_shared<PairingSession>(kServer, "Kobo Clara", save_ok, forget, fake);
+    Adopt(session);
+    CHECK(Eventually([&]() { return session->Finished(); }));
+    CHECK(stored.load());
+    CHECK(session->Snapshot().state == DevicePairing::State::Connected);
+    CHECK(session->Snapshot().account_name == "pilot-01");
+    ReapFinished();
   }
 
   SUBCASE("cancel returns at once and stores nothing") {
-    PairingSession::Transport fake = [&](const std::string& url, const std::string&) -> std::string {
-      if (url == kServer + std::string(kAuthorizePath)) {
+    Transport fake = [&](const std::string& url, const std::string&) -> std::string {
+      if (IsUrl(url, kAuthorizePath)) {
         return AuthorizeAnswer(60);
       }
       ++polls;
       return R"({"error":"authorization_pending"})";
     };
-    PairingSession session(kServer, "x", [&](const std::string&, const Tokens&) { stored = true; }, fake);
-    session.Start();
-    CHECK(Eventually([&]() { return session.Snapshot().state == DevicePairing::State::WaitingForPilot; }));
-    CHECK(session.Snapshot().user_code == "BCDF-GHJK");
+    auto session = std::make_shared<PairingSession>(kServer, "x", save_ok, forget, fake);
+    Adopt(session);
+    CHECK(Eventually([&]() { return session->Snapshot().state == DevicePairing::State::WaitingForPilot; }));
+    CHECK(session->Snapshot().user_code == "BCDF-GHJK");
     const auto before = Clock::now();
-    session.StopAndJoin();
-    CHECK(Clock::now() - before < std::chrono::seconds(1));
+    session->Cancel();
+    CHECK(Clock::now() - before < std::chrono::milliseconds(100));
+    CHECK(Eventually([&]() { return session->Finished(); }));
+    StopAll();
     CHECK(polls == 0);
     CHECK_FALSE(stored.load());
   }
 
-  SUBCASE("tokens arriving after cancel are revoked") {
-    std::atomic<bool> revoked{false};
+  SUBCASE("tokens arriving after cancel are given back") {
     PairingSession* self = nullptr;
-    PairingSession::Transport fake = [&](const std::string& url, const std::string& body) -> std::string {
-      if (url == kServer + std::string(kAuthorizePath)) {
+    Transport fake = [&](const std::string& url, const std::string& body) -> std::string {
+      if (IsUrl(url, kAuthorizePath)) {
         return AuthorizeAnswer(1);
       }
-      if (url == kServer + std::string(kRevokePath)) {
+      if (IsUrl(url, kRevokePath)) {
         CHECK(body == "token=r");
         revoked = true;
         return "{}";
       }
-      self->Cancel();  // pilot cancels while the successful poll is in flight
-      return R"({"access_token":"a","refresh_token":"r","account_name":"pilot-01"})";
+      self->Cancel();  // the pilot cancels while the successful poll is in flight
+      return kTokens;
     };
-    PairingSession session(kServer, "x", [&](const std::string&, const Tokens&) { stored = true; }, fake);
-    self = &session;
-    session.Start();
-    CHECK(Eventually([&]() { return revoked.load(); }));
-    session.StopAndJoin();
+    auto session = std::make_shared<PairingSession>(kServer, "x", save_ok, forget, fake);
+    self = session.get();
+    Adopt(session);
+    CHECK(Eventually([&]() { return session->Finished(); }));
+    StopAll();
+    CHECK(revoked.load());
     CHECK_FALSE(stored.load());
+  }
+
+  SUBCASE("a token that cannot be stored is given back and the pairing fails") {
+    Transport fake = [&](const std::string& url, const std::string&) -> std::string {
+      if (IsUrl(url, kAuthorizePath)) {
+        return AuthorizeAnswer(1);
+      }
+      if (IsUrl(url, kRevokePath)) {
+        revoked = true;
+        return "{}";
+      }
+      return kTokens;
+    };
+    auto session = std::make_shared<PairingSession>(
+        kServer, "x", [](const std::string&, const Tokens&) { return false; }, forget, fake);
+    Adopt(session);
+    CHECK(Eventually([&]() { return session->Finished(); }));
+    StopAll();
+    CHECK(revoked.load());
+    CHECK(session->Snapshot().state == DevicePairing::State::Failed);
+    CHECK(session->Snapshot().reason == "storage");
+  }
+
+  SUBCASE("revoke job sends the token once") {
+    std::atomic<int> calls{0};
+    Transport fake = [&](const std::string& url, const std::string& body) -> std::string {
+      CHECK(IsUrl(url, kRevokePath));
+      CHECK(body == "token=sst_r_1");
+      ++calls;
+      return "{}";
+    };
+    Adopt(std::make_shared<RevokeJob>(kServer, "sst_r_1", fake));
+    StopAll();
+    CHECK(calls == 1);
   }
 }
 

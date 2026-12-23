@@ -78,11 +78,15 @@ class DevicePairing {
   const std::string& device_code() const { return device_code_; }
   const std::string& reason() const { return reason_; }
   const Tokens& tokens() const { return tokens_; }
+  // Once the tokens are saved (or given back), they leave memory.
+  void ClearTokens() { tokens_ = Tokens{"", "", tokens_.account_name}; }
   std::chrono::seconds interval() const { return interval_; }
   Clock::time_point next_poll() const { return next_poll_; }
 
- private:
+ // Ends the pairing with a reason, also for failures outside this class (storage).
   void Fail(std::string reason);
+
+ private:
 
   std::string origin_;
   State state_ = State::Idle;

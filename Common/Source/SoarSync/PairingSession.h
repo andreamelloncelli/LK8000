@@ -4,10 +4,10 @@
    See CREDITS.TXT file for authors and copyrights
 */
 
-// Soar Studio sync: runs one pairing in a background thread, so the screen
-// never waits for the network. The screen reads a snapshot; Cancel returns at
-// once. Requests go through http_session in strict mode, or through a
-// transport given by tests.
+// Soar Studio sync: runs one pairing as a background job (see Jobs.h), so the
+// screen never waits for the network. The screen reads a snapshot; Cancel
+// returns at once. Also the revoke job. Requests go through http_session in
+// strict mode, or through a transport given by tests.
 
 #ifndef SOARSYNC_PAIRINGSESSION_H
 #define SOARSYNC_PAIRINGSESSION_H
@@ -16,60 +16,80 @@
 #include <optional>
 #include <string>
 #include "DevicePairing.h"
+#include "Jobs.h"
 #include "Thread/Cond.hpp"
 #include "Thread/Mutex.hpp"
-#include "Thread/Thread.hpp"
 
 namespace soarsync {
 
-class PairingSession : public Thread {
+// POST of a form body to a full URL; returns the answer body, empty on failure.
+using Transport = std::function<std::string(const std::string& url, const std::string& body)>;
+
+// Strict http_session unless a test transport is given.
+std::string PostForm(const std::optional<Transport>& transport, const std::string& url, const std::string& body);
+
+class PairingSession final : public Job {
  public:
-  // POST of a form body to a full URL; returns the answer body, empty on failure.
-  using Transport = std::function<std::string(const std::string& url, const std::string& body)>;
-  // Called from the worker thread once, with tokens to keep; not called after Cancel.
-  using OnConnected = std::function<void(const std::string& origin, const Tokens& tokens)>;
+  // Called from the job's thread with tokens to keep; returns false when they could not be stored.
+  using Save = std::function<bool(const std::string& origin, const Tokens& tokens)>;
+  // Undoes Save when the pilot cancelled while it ran.
+  using Forget = std::function<void()>;
 
   struct View {
     DevicePairing::State state = DevicePairing::State::Idle;
+    bool contacting = false;  // authorize request in flight
     std::string user_code;
     std::string link;
     std::string account_name;
     std::string reason;
   };
 
-  PairingSession(std::string origin, std::string device_name, OnConnected on_connected,
+  PairingSession(std::string origin, std::string device_name, Save save, Forget forget,
                  std::optional<Transport> transport = std::nullopt);
   ~PairingSession() override;
 
-  // Pilot pressed Cancel or closed the screen: returns at once, the worker ends
-  // after its current request and revokes tokens that still arrive.
-  void Cancel();
-
-  // Waits for the worker to end; for shutdown and tests.
-  void StopAndJoin();
+  void Cancel() override;
 
   View Snapshot() const;
 
  protected:
-  void Run() override;
+  void Work() override;
 
  private:
   std::string Post(std::string_view path, const std::string& body);
-  void Publish();
+  void Publish(bool contacting = false);
   bool WaitUntil(Clock::time_point when);
+  bool Stopped() const;
+  void GiveBack();
 
   const std::string origin;
   const std::string device_name;
-  const OnConnected on_connected;
-  std::optional<Transport> transport;
-  std::optional<std::function<std::string(const std::string&, const std::string&)>> http;
+  const Save save;
+  const Forget forget;
+  const std::optional<Transport> transport;
 
-  DevicePairing pairing;  // touched only by the worker
+  DevicePairing pairing;  // touched only by the job's thread
 
   mutable Mutex mtx;
   Cond cv;
   bool stop = false;
   View view;
+};
+
+// Gives a refresh token back to its server; one request, then ends.
+class RevokeJob final : public Job {
+ public:
+  RevokeJob(std::string origin, std::string refresh_token, std::optional<Transport> transport = std::nullopt)
+      : Job("SoarSyncRevoke"), origin(std::move(origin)), token(std::move(refresh_token)), transport(std::move(transport)) {}
+  ~RevokeJob() override { Join(); }
+
+ protected:
+  void Work() override;
+
+ private:
+  const std::string origin;
+  std::string token;
+  const std::optional<Transport> transport;
 };
 
 }  // namespace soarsync

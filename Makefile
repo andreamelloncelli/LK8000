@@ -1299,6 +1299,7 @@ TRACKING := \
 	$(SRC)/SoarSync/FlightIndex.cpp \
 	$(SRC)/SoarSync/DevicePairing.cpp \
 	$(SRC)/SoarSync/PairingSession.cpp \
+	$(SRC)/SoarSync/Jobs.cpp \
 	$(SRC)/SoarSync/TokenStore.cpp \
 	$(SRC)/SoarSync/QrMatrix.cpp \
 	$(SRC)/SoarSync/QrCodeGen.cpp \

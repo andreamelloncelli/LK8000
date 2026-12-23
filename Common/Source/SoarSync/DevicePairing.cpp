@@ -15,9 +15,61 @@ namespace soarsync {
 
 namespace {
 
+// ASCII only, whatever the locale.
+bool IsAsciiAlnum(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+
 bool IsNameChar(char c) {
-  return std::isalnum(static_cast<unsigned char>(c)) || c == ' ' || c == '-' || c == '_' ||
-         c == '.' || c == '(' || c == ')';
+  return IsAsciiAlnum(c) || c == ' ' || c == '-' || c == '_' || c == '.' || c == '(' || c == ')';
+}
+
+// Host name or IPv4 with an optional port, or a bracketed IPv6 address with an optional port.
+bool IsValidHost(std::string_view host) {
+  std::string_view name = host;
+  std::string_view port;
+  if (!host.empty() && host.front() == '[') {
+    size_t end = host.find(']');
+    if (end == std::string_view::npos || end == 1) {
+      return false;
+    }
+    for (char c : host.substr(1, end - 1)) {
+      const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      if (!(hex || c == ':' || c == '.')) {
+        return false;
+      }
+    }
+    std::string_view rest = host.substr(end + 1);
+    if (rest.empty()) {
+      return true;
+    }
+    if (rest.front() != ':') {
+      return false;
+    }
+    port = rest.substr(1);
+    name = {};
+  }
+  else if (size_t colon = host.find(':'); colon != std::string_view::npos) {
+    name = host.substr(0, colon);
+    port = host.substr(colon + 1);
+    if (port.empty()) {
+      return false;
+    }
+  }
+  for (char c : name) {
+    if (!(IsAsciiAlnum(c) || c == '.' || c == '-')) {
+      return false;
+    }
+  }
+  if (port.size() > 5) {
+    return false;
+  }
+  for (char c : port) {
+    if (c < '0' || c > '9') {
+      return false;
+    }
+  }
+  return host.front() == '[' || !name.empty();
 }
 
 std::string Text(const nlohmann::json& json, const char* key) {
@@ -62,7 +114,7 @@ std::optional<std::string> NormaliseServer(std::string_view address) {
   }
   std::string host = text.substr(scheme.size());
   host = host.substr(0, host.find_first_of("/?#"));
-  if (host.empty() || host.find_first_of("@ \t") != std::string::npos) {
+  if (host.empty() || !IsValidHost(host)) {
     return std::nullopt;
   }
   return std::string(scheme) + host;
@@ -99,7 +151,7 @@ std::string FormEncode(std::string_view value) {
   static const char hex[] = "0123456789ABCDEF";
   std::string out;
   for (unsigned char c : value) {
-    if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') {
+    if (IsAsciiAlnum(static_cast<char>(c)) || c == '-' || c == '_' || c == '.' || c == '~') {
       out += static_cast<char>(c);
     }
     else if (c == ' ') {
@@ -156,7 +208,8 @@ void DevicePairing::OnAuthorizeAnswer(std::string_view body, Clock::time_point n
     return;
   }
   interval_ = std::chrono::seconds(std::clamp<int64_t>(interval, 1, 60));
-  deadline_ = now + std::chrono::seconds(*expires);
+  // The server says 600 s; an absurd value must not overflow the clock.
+  deadline_ = now + std::chrono::seconds(std::min<int64_t>(*expires, 1800));
   next_poll_ = now + interval_;
   state_ = State::WaitingForPilot;
 }
@@ -175,7 +228,7 @@ void DevicePairing::OnPollAnswer(std::string_view body, Clock::time_point now) {
   if (error == "authorization_pending") {
   }
   else if (error == "slow_down") {
-    interval_ += std::chrono::seconds(5);
+    interval_ = std::min(interval_ + std::chrono::seconds(5), std::chrono::seconds(60));
     next_poll_ = now + interval_;
   }
   else if (error == "access_denied") {
@@ -232,6 +285,11 @@ TEST_CASE("SoarSync server address") {
   CHECK_FALSE(NormaliseServer("http://soar.example.org"));
   CHECK_FALSE(NormaliseServer("https://"));
   CHECK_FALSE(NormaliseServer("https://user@evil.example"));
+  CHECK_FALSE(NormaliseServer("https://ex%61mple.org"));
+  CHECK_FALSE(NormaliseServer("https://host:"));
+  CHECK_FALSE(NormaliseServer("https://host:12x"));
+  CHECK(NormaliseServer("https://[::1]:8443") == "https://[::1]:8443");
+  CHECK(NormaliseServer("https://192.168.1.10") == "https://192.168.1.10");
   CHECK(HasOrigin("https://soar.example.org/#/device?code=X", kOrigin));
   CHECK_FALSE(HasOrigin("https://soar.example.org.evil.example/", kOrigin));
 }
@@ -271,6 +329,12 @@ TEST_CASE("SoarSync pairing") {
   SUBCASE("refused on the website") {
     pairing.OnPollAnswer(R"({"error":"access_denied"})", t0 + seconds(5));
     CHECK(pairing.state() == DevicePairing::State::Denied);
+  }
+  SUBCASE("slow down never grows past a minute") {
+    for (int i = 0; i < 20; ++i) {
+      pairing.OnPollAnswer(R"({"error":"slow_down"})", t0 + seconds(5 + i));
+    }
+    CHECK(pairing.interval() == seconds(60));
   }
   SUBCASE("expires even when the network is down") {
     pairing.Tick(t0 + seconds(600));

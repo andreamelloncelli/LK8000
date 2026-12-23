@@ -245,14 +245,22 @@ void LK8000Activity::OpenUrl(const std::string& url) {
   JNIEnv *env = Java::GetEnv();
   Java::String stringUrl(env, url.c_str());
   env->CallVoidMethod(obj, open_url_method, stringUrl.Get());
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+  }
 }
 
 std::string LK8000Activity::GetPrivateFilesDir() {
   std::string path;
   JNIEnv *env = Java::GetEnv();
   auto str = static_cast<jstring>(env->CallObjectMethod(obj, get_private_files_dir_method));
+  if (env->ExceptionCheck()) {
+    env->ExceptionClear();
+    return path;
+  }
   if (str) {
     path = Java::String::ToString(env, str);
+    env->DeleteLocalRef(str);
   }
   return path;
 }
