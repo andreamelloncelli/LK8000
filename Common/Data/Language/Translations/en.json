@@ -2653,5 +2653,20 @@
     "_@M002523_": "Turn radius",
     "_@M002524_": "TurnR",
     "_@M002525_": "Turn radius 20s",
-    "_@M002526_": "TurnR20"
+    "_@M002526_": "TurnR20",
+    "_@M002527_": "Soar Studio",
+    "_@M002528_": "Server",
+    "_@M002529_": "Connect",
+    "_@M002530_": "Disconnect",
+    "_@M002531_": "Open link",
+    "_@M002532_": "Not connected",
+    "_@M002533_": "Asking the server...",
+    "_@M002534_": "Confirm this code on the website",
+    "_@M002535_": "Connected to",
+    "_@M002536_": "Refused on the website",
+    "_@M002537_": "Code expired, press Connect again",
+    "_@M002538_": "No answer from the server. Check network, date and time",
+    "_@M002539_": "The address must start with https://",
+    "_@M002540_": "Unexpected answer from the server",
+    "_@M002541_": "Code"
 }

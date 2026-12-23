@@ -1,0 +1,269 @@
+/*
+   LK8000 Tactical Flight Computer -  WWW.LK8000.IT
+   Released under GNU/GPL License v.2 or later
+   See CREDITS.TXT file for authors and copyrights
+*/
+
+// Soar Studio sync screen: shows the code, its QR and a button that opens the
+// link; the pilot confirms on the website. The pairing runs in the background
+// (SoarSync/PairingSession), so the screen only reads its state.
+
+#include "dlgSoarSync.h"
+
+#ifndef UNICODE
+
+#include <memory>
+#include <optional>
+#include <thread>
+#include "externs.h"
+#include "WindowControls.h"
+#include "dlgTools.h"
+#include "resource.h"
+#include "LKLanguage.h"
+#include "LKObjects.h"
+#include "SoarSync/DevicePairing.h"
+#include "SoarSync/PairingSession.h"
+#include "SoarSync/QrMatrix.h"
+#include "SoarSync/TokenStore.h"
+#include "Tracking/http_session.h"
+#ifdef ANDROID
+#include "Android/LK8000Activity.h"
+#include "Android/Main.hpp"
+#include "Android/NativeView.hpp"
+#endif
+
+using namespace soarsync;
+using State = DevicePairing::State;
+
+namespace {
+
+// Outlives the screen: closing it cancels the pairing without waiting for the network.
+std::unique_ptr<PairingSession> session;
+
+std::string server_address;
+std::string link_path;           // where the device's link is kept, found once per screen
+std::optional<QrMatrix> qr;      // drawn once per new code, e-ink friendly
+std::string shown_link;
+std::string shown_status;
+std::string shown_code;
+bool shown_connected = false;
+
+std::string DeviceName() {
+#if defined(ANDROID)
+  return std::string("LK8000 ") + (native_view ? native_view->GetProduct() : "Android");
+#elif defined(KOBO)
+  return "LK8000 Kobo";
+#else
+  return "LK8000";
+#endif
+}
+
+void RevokeInBackground(StoredLink link) {
+  // Best effort, never blocks the screen; the token is already forgotten locally.
+  std::thread([link = std::move(link)]() {
+    http_session http;
+    http.set_strict(true);
+    http.post(link.origin + std::string(kRevokePath), "token=" + FormEncode(link.refresh_token),
+              std::string("application/x-www-form-urlencoded"));
+  }).detach();
+}
+
+// Repaints only what changed: an e-ink screen flashes on every refresh.
+void SetText(WndForm* form, const TCHAR* name, const std::string& text, std::string& shown) {
+  if (text == shown) {
+    return;
+  }
+  shown = text;
+  if (auto* wp = form->FindByName<WndProperty>(name)) {
+    wp->SetText(to_tstring(text).c_str());
+    wp->RefreshDisplay();
+  }
+}
+
+void SetCaption(WndForm* form, const TCHAR* name, const TCHAR* caption) {
+  if (auto* w = form->FindByName(name)) {
+    w->SetCaption(caption);
+  }
+}
+
+std::string StatusText(const PairingSession::View& view) {
+  switch (view.state) {
+    case State::WaitingForPilot:
+      return view.user_code.empty() ? to_utf8(MsgToken<2533>()) : to_utf8(MsgToken<2534>());
+    case State::Connected:
+      return to_utf8(MsgToken<2535>()) + " " + view.account_name;
+    case State::Denied:
+      return to_utf8(MsgToken<2536>());
+    case State::Expired:
+      return to_utf8(MsgToken<2537>());
+    case State::Failed:
+      return (view.reason == "network") ? to_utf8(MsgToken<2538>()) : to_utf8(MsgToken<2540>());
+    case State::Idle:
+    default:
+      break;
+  }
+  auto link = LinkFor(link_path, server_address);
+  return link ? to_utf8(MsgToken<2535>()) + " " + link->account_name : to_utf8(MsgToken<2532>());
+}
+
+void Update(WndForm* form) {
+  const PairingSession::View view = session ? session->Snapshot() : PairingSession::View{};
+  const bool waiting = view.state == State::WaitingForPilot && !view.user_code.empty();
+
+  SetText(form, _T("prpStatus"), StatusText(view), shown_status);
+  SetText(form, _T("prpCode"), waiting ? view.user_code : std::string(), shown_code);
+
+  const bool connected = LinkFor(link_path, server_address).has_value();
+  if (connected != shown_connected) {
+    shown_connected = connected;
+    SetCaption(form, _T("cmdConnect"), connected ? MsgToken<2530>() : MsgToken<2529>());
+  }
+
+  if (auto* open = form->FindByName(_T("cmdOpen"))) {
+#ifdef ANDROID
+    open->SetVisible(waiting);
+#else
+    open->SetVisible(false);  // no browser here: scan the QR with a phone or type the code
+#endif
+  }
+
+  const std::string link = waiting ? view.link : std::string();
+  if (link != shown_link) {
+    shown_link = link;
+    qr = link.empty() ? std::nullopt : MakeQr(link);
+    if (auto* frame = form->FindByName(_T("frmQr"))) {
+      frame->Redraw();
+    }
+  }
+}
+
+bool OnTimer(WndForm* form) {
+  Update(form);
+  return true;
+}
+
+void OnPaintQr(WndOwnerDrawFrame* sender, LKSurface& surface) {
+  const RECT rc = sender->GetClientRect();
+  surface.FillRect(&rc, LKBrush_White);
+  if (!qr) {
+    return;
+  }
+  const int side = std::min(rc.right - rc.left, rc.bottom - rc.top);
+  const int px = ModulePixels(*qr, side);
+  if (px <= 0) {
+    return;
+  }
+  // Black on white whatever the colour scheme, whole pixels per module, quiet zone included.
+  const int total = (qr->size + 2 * kQrQuietZone) * px;
+  const int left = rc.left + (rc.right - rc.left - total) / 2 + kQrQuietZone * px;
+  const int top = rc.top + (rc.bottom - rc.top - total) / 2 + kQrQuietZone * px;
+  for (int y = 0; y < qr->size; ++y) {
+    for (int x = 0; x < qr->size; ++x) {
+      if (qr->IsDark(x, y)) {
+        const RECT m = {left + x * px, top + y * px, left + (x + 1) * px, top + (y + 1) * px};
+        surface.FillRect(&m, LKBrush_Black);
+      }
+    }
+  }
+}
+
+void OnServer(DataField* sender, DataField::DataAccessKind_t mode) {
+  switch (mode) {
+    case DataField::daGet:
+      sender->SetAsString(to_tstring(server_address).c_str());
+      break;
+    case DataField::daPut:
+    case DataField::daChange:
+      server_address = to_utf8(sender->GetAsString());
+      break;
+    default:
+      break;
+  }
+}
+
+void OnConnectClicked(WndButton* button) {
+  WndForm* form = button->GetParentWndForm();
+  const std::string path = link_path;
+
+  if (auto link = LinkFor(path, server_address)) {
+    ForgetLink(path);
+    RevokeInBackground(std::move(*link));
+    Update(form);
+    return;
+  }
+
+  auto server = NormaliseServer(server_address);
+  if (!server || path.empty()) {
+    SetText(form, _T("prpStatus"), to_utf8(MsgToken<2539>()), shown_status);
+    return;
+  }
+  server_address = *server;
+  SaveServer(server_address);
+
+  if (session) {
+    session->StopAndJoin();
+  }
+  // A link to another server is replaced: only one account and server at a time.
+  if (auto old = LoadLink(path)) {
+    ForgetLink(path);
+    RevokeInBackground(std::move(*old));
+  }
+  session = std::make_unique<PairingSession>(*server, DeviceName(),
+      [path](const std::string& origin, const Tokens& tokens) {
+        SaveLink(path, {origin, tokens.refresh_token, tokens.account_name});
+      });
+  session->Start();
+  Update(form);
+}
+
+void OnOpenClicked(WndButton*) {
+#ifdef ANDROID
+  if (session && LK8000Activity::Get()) {
+    const auto view = session->Snapshot();
+    // The link was checked against the configured server when it arrived.
+    if (view.state == State::WaitingForPilot) {
+      LK8000Activity::Get()->OpenUrl(view.link);
+    }
+  }
+#endif
+}
+
+void OnCloseClicked(WndButton* button) {
+  button->GetParentWndForm()->SetModalResult(mrOK);
+}
+
+}  // namespace
+
+void dlgSoarSyncShowModal() {
+  CallBackTableEntry_t CallBackTable[] = {
+      CallbackEntry(OnServer),
+      CallbackEntry(OnPaintQr),
+      CallbackEntry(OnConnectClicked),
+      CallbackEntry(OnOpenClicked),
+      CallbackEntry(OnCloseClicked),
+      EndCallbackEntry()
+  };
+
+  server_address = LoadServer();
+  link_path = LinkPath();
+  shown_link.clear();
+  shown_status = "-";
+  shown_code = "-";
+  shown_connected = true;  // forces the first caption
+  qr.reset();
+
+  std::unique_ptr<WndForm> form(dlgLoadFromXML(CallBackTable, IDR_XML_SOARSYNC));
+  if (!form) {
+    return;
+  }
+  Update(form.get());
+  form->SetTimerNotify(500, OnTimer);
+  form->ShowModal();
+
+  // Closing the screen while waiting ends the pairing; nothing is stored.
+  if (session && session->Snapshot().state == State::WaitingForPilot) {
+    session->Cancel();
+  }
+}
+
+#endif  // UNICODE

@@ -27,6 +27,8 @@ constexpr std::string_view kRevokePath = "/api/v1/device/revoke";
 constexpr std::string_view kClientId = "lk8000";
 constexpr std::string_view kScope = "flights:write";
 constexpr size_t kMaxDeviceName = 60;
+// Test server until Soar Studio has its own domain; the pilot can change it.
+constexpr std::string_view kDefaultServer = "https://web-production-74a1f5a9.up.railway.app";
 
 // "https://host[:port]" in lowercase without path or final slash; empty unless https.
 std::optional<std::string> NormaliseServer(std::string_view address);

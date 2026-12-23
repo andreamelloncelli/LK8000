@@ -771,6 +771,7 @@ add_library( LK8000 SHARED
     Common/Source/Dialogs/dlgRadioPriSecSel.cpp
     Common/Source/Dialogs/dlgMacCready.cpp
     Common/Source/Dialogs/dlgTracking.cpp
+    Common/Source/Dialogs/dlgSoarSync.cpp
 
     Common/Source/Dialogs/Analysis/DrawOtherFunctions.cpp
     Common/Source/Dialogs/Analysis/DrawXYGrid.cpp

@@ -37,8 +37,12 @@ bool ForgetLink(const std::string& path);
 // The stored link, only when it belongs to this server; a link to another server is never used.
 std::optional<StoredLink> LinkFor(const std::string& path, std::string_view origin);
 
-// Where the link lives on this system.
+// Where the link lives on this system; empty when there is no private folder.
 std::string LinkPath();
+
+// Server address chosen by the pilot, kept next to the link; the default when none.
+std::string LoadServer();
+bool SaveServer(const std::string& address);
 
 }  // namespace soarsync
 

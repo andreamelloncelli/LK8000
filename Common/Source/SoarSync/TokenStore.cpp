@@ -17,6 +17,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <nlohmann/json.hpp>
+#include "DevicePairing.h"
 
 #include "LocalPath.h"
 #ifdef ANDROID
@@ -90,21 +91,51 @@ std::optional<StoredLink> LinkFor(const std::string& path, std::string_view orig
   return std::nullopt;
 }
 
-std::string LinkPath() {
+namespace {
+
+std::string PrivatePath(const char* name) {
 #ifdef ANDROID
   if (auto* activity = LK8000Activity::Get()) {
     const std::string dir = activity->GetPrivateFilesDir();
     if (!dir.empty()) {
-      return dir + "/soarsync-link.json";
+      return dir + "/" + name;
     }
   }
   return {};
 #else
   // In the LK8000 home folder, next to (not inside) _Configuration with the profiles.
   TCHAR path[1024];
-  LocalPath(path, _T("soarsync-link.json"));
+  LocalPath(path, name);
   return path;
 #endif
+}
+
+}  // namespace
+
+std::string LinkPath() {
+  return PrivatePath("soarsync-link.json");
+}
+
+std::string LoadServer() {
+  std::ifstream in(PrivatePath("soarsync-server.txt"));
+  std::string line;
+  if (in && std::getline(in, line)) {
+    if (auto server = NormaliseServer(line)) {
+      return *server;
+    }
+  }
+  return std::string(kDefaultServer);
+}
+
+bool SaveServer(const std::string& address) {
+  auto server = NormaliseServer(address);
+  const std::string path = PrivatePath("soarsync-server.txt");
+  if (!server || path.empty()) {
+    return false;
+  }
+  std::ofstream out(path, std::ios::trunc);
+  out << *server << '\n';
+  return static_cast<bool>(out);
 }
 
 }  // namespace soarsync

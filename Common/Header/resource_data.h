@@ -152,6 +152,8 @@ BIN_DATA(IDR_XML_TRACKING)
 BIN_DATA(IDR_XML_DIRECTTO_COUNTDOWN_L)
 BIN_DATA(IDR_XML_DIRECTTO_COUNTDOWN_P)
 
+BIN_DATA(IDR_XML_SOARSYNC)
+
 #endif
 
 #if !defined(WIN32) && !defined(ANDROID)
@@ -324,6 +326,7 @@ static const named_ressource_t named_resources[] = {
     NAMED_RESOURCE(IDR_XML_APPROACH_APPROVE_L),
     NAMED_RESOURCE(IDR_XML_DIRECTTO_COUNTDOWN_L),
     NAMED_RESOURCE(IDR_XML_DIRECTTO_COUNTDOWN_P),
+    NAMED_RESOURCE(IDR_XML_SOARSYNC),
 #if !defined(WIN32) && !defined(ANDROID)
     // on win32 platform, Bitmap can't be in unix style resource.
     NAMED_RESOURCE(IDB_EMPTY),

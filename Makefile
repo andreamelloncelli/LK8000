@@ -1293,6 +1293,7 @@ DLGS	:=\
 	$(DLG)/dlgSelectItem.cpp \
 	$(DLG)/dlgMacCready.cpp \
 	$(DLG)/dlgTracking.cpp \
+	$(DLG)/dlgSoarSync.cpp \
 
 TRACKING := \
 	$(SRC)/SoarSync/FlightIndex.cpp \

@@ -167,6 +167,7 @@ IDR_XML_NMEAREPLAY      XMLDIALOG                "../Data/Dialogs/dlgNMEAReplay.
 IDR_XML_RADIOPRISECSEL  XMLDIALOG                "../Data/Dialogs/dlgRadioPriSecSel.xml"
 IDR_XML_MACCREADY       XMLDIALOG                "../Data/Dialogs/dlgMacCready.xml"
 IDR_XML_TRACKING        XMLDIALOG                "../Data/Dialogs/dlgTracking.xml"
+IDR_XML_SOARSYNC        XMLDIALOG                "../Data/Dialogs/dlgSoarSync.xml"
 
 /////////////////////////////////////////////////////////////////////////////
 //

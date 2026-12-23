@@ -40,6 +40,7 @@
 #include "Bitmaps.h"
 #include "Screen/LKIcon.h"
 #include "Dialogs/dlgTracking.h"
+#include "Dialogs/dlgSoarSync.h"
 #include "Tracking/http_session.h"
 #include "MapDraw/Terrain/ColorRamps.h"
 
@@ -506,6 +507,12 @@ static void OnPilotName(DataField* Sender,
     default:
       break;
   }
+}
+
+static void OnSoarSyncClicked(WndButton* pWnd) {
+#ifndef UNICODE
+  dlgSoarSyncShowModal();
+#endif
 }
 
 static void OnTrackingListEnter(WndListFrame* Sender,
@@ -1390,6 +1397,7 @@ static CallBackTableEntry_t CallBackTable[]={
   CallbackEntry(OnPilotName),
 
   CallbackEntry(OnTrackingAddClicked),
+  CallbackEntry(OnSoarSyncClicked),
   CallbackEntry(OnTrackingEditClicked),
   CallbackEntry(OnTrackingDeleteClicked),
   CallbackEntry(OnTrackingListInfo),
@@ -3273,6 +3281,13 @@ void dlgConfigurationShowModal(short mode){
   if (!pForm) {
     return;
   }
+
+#ifdef UNICODE
+  // Soar Studio sync is built only where TCHAR is char
+  if (auto pSoarSync = pForm->FindByName(_T("cmdSoarSync"))) {
+    pSoarSync->SetVisible(false);
+  }
+#endif
 
 #ifdef ANDROID
   pForm->SetOnUser(OnUser);
