@@ -54,6 +54,7 @@ bool http_session::ssl_available_impl() {
 
 std::string http_session::request_impl(const std::string& url, const optional_string& post_data, const optional_string& content_type) const {
   static constexpr char protocols[] = "http,https";
+  static constexpr char strict_protocols[] = "https";
   try {
     curl.setopt(CURLOPT_URL, url.c_str());
     curl.setopt(CURLOPT_IPRESOLVE, CURL_IPRESOLVE_WHATEVER);
@@ -73,14 +74,15 @@ std::string http_session::request_impl(const std::string& url, const optional_st
     }
     curl.setopt(CURLOPT_HTTPHEADER, headers);
     
-    curl.setopt(CURLOPT_FOLLOWLOCATION, 1L);
-    curl.setopt(CURLOPT_PROTOCOLS_STR, protocols);
-    curl.setopt(CURLOPT_REDIR_PROTOCOLS_STR, protocols);
+    curl.setopt(CURLOPT_FOLLOWLOCATION, strict() ? 0L : 1L);
+    curl.setopt(CURLOPT_PROTOCOLS_STR, strict() ? strict_protocols : protocols);
+    curl.setopt(CURLOPT_REDIR_PROTOCOLS_STR, strict() ? strict_protocols : protocols);
     curl.setopt(CURLOPT_USERAGENT, LKFORK "/" LKVERSION "." LKRELEASE);
     curl.setopt(CURLOPT_MAXREDIRS, 5L);
 
 #ifndef NDEBUG
-    curl.setopt(CURLOPT_VERBOSE, 1L);
+    // the verbose log would print request headers and bodies
+    curl.setopt(CURLOPT_VERBOSE, strict() ? 0L : 1L);
 #endif
 
 #ifdef KOBO
@@ -89,6 +91,15 @@ std::string http_session::request_impl(const std::string& url, const optional_st
 	   causes the certificate validation to fail */
     curl.setopt(CURLOPT_SSL_VERIFYPEER, 0L);
 #endif
+    if (strict()) {
+      // also on Kobo: a wrong clock makes the request fail, never pass unverified
+      curl.setopt(CURLOPT_SSL_VERIFYPEER, 1L);
+      curl.setopt(CURLOPT_SSL_VERIFYHOST, 2L);
+#ifdef ANDROID
+      // point the OpenSSL bundled with the app at the system certificate store
+      curl.setopt(CURLOPT_CAPATH, "/system/etc/security/cacerts");
+#endif
+    }
 
     std::string response;
     curl.setopt(CURLOPT_WRITEFUNCTION, data_write_to_string);
@@ -124,3 +135,22 @@ std::string http_session::request_impl(const std::string& url, const optional_st
   }
   return {};
 }
+
+#ifndef DOCTEST_CONFIG_DISABLE
+#include <doctest/doctest.h>
+
+TEST_CASE("http_session strict mode") {
+  http_session http;
+  CHECK_FALSE(http.strict());
+  CHECK(http.allowed("http://example.org/"));
+
+  http.set_strict(true);
+  CHECK_FALSE(http.allowed("http://example.org/"));
+  CHECK_FALSE(http.allowed("ftp://example.org/"));
+  CHECK(http.allowed("https://example.org/") == http_session::ssl_available());
+  // refused before any network access
+  CHECK(http.post("http://127.0.0.1:9/", "a=b").empty());
+  CHECK(http.request("http://127.0.0.1:9/").empty());
+}
+
+#endif  // DOCTEST_CONFIG_DISABLE

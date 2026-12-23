@@ -116,7 +116,8 @@ std::string http_session::request_impl(const std::string& url,
                        sendTimeout, receiveTimeout);
 
     // Enable automatic redirect following (max 5 redirects like curl)
-    DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+    DWORD redirectPolicy = strict() ? WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+                                    : WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
     WinHttpSetOption(hRequest.get(), WINHTTP_OPTION_REDIRECT_POLICY,
                      &redirectPolicy, sizeof(redirectPolicy));
 

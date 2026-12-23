@@ -53,6 +53,17 @@ class http_session_base {
     return Derived::ssl_available_impl();
   }
 
+  // Strict mode, off by default: https only, certificate always verified,
+  // no redirects, no verbose transfer log. Requests that cannot meet it
+  // return an empty answer without touching the network.
+  void set_strict(bool strict) {
+    strict_mode = strict;
+  }
+
+  bool strict() const {
+    return strict_mode;
+  }
+
   std::string get(const std::string& url) const {
     return request(url);
   }
@@ -75,6 +86,9 @@ class http_session_base {
 
   std::string post(const std::string& url, const std::string& data,
                    const optional_string& content_type = {}) const {
+    if (!allowed(url)) {
+      return {};
+    }
     return derived().request_impl(url, data, content_type);
   }
 
@@ -96,7 +110,14 @@ class http_session_base {
   }
 
   std::string request(const std::string& url) const {
+    if (!allowed(url)) {
+      return {};
+    }
     return derived().request_impl(url, {}, {});
+  }
+
+  bool allowed(std::string_view url) const {
+    return !strict_mode || (url.starts_with("https://") && ssl_available());
   }
 
 protected:
@@ -126,6 +147,8 @@ protected:
   }
 
  private:
+  bool strict_mode = false;
+
   const Derived& derived() const {
     static_assert(std::is_base_of_v<http_session_base<Derived>, Derived>,
                   "Derived must inherit from http_session_base<Derived>");
