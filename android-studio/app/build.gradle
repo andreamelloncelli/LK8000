@@ -110,6 +110,13 @@ android {
             debuggable true
             jniDebuggable true
         }
+        // Test build of the Soar Studio sync branch: its own package, name, icon and
+        // data folder, so it installs next to the other versions and shares nothing with them.
+        sync {
+            initWith(buildTypes.debug)
+            applicationIdSuffix ".sync"
+            matchingFallbacks = ["debug"]
+        }
         beta {
             initWith(buildTypes.release)
 

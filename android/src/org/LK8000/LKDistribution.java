@@ -115,7 +115,8 @@ public class LKDistribution {
         final File dstConfig = new File(externalStorage, "_Configuration");
 
         final int result = ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE);
-        if (result == PackageManager.PERMISSION_GRANTED) {
+        // the sync test build never touches the shared legacy folder of the other versions
+        if (result == PackageManager.PERMISSION_GRANTED && !BuildConfig.BUILD_TYPE.equals("sync")) {
             final File legacyStorage = getLegacyStorage();
             // no need to ask for runtime permission, already done by previous version
             if (!dstConfig.exists() && !isEmptyDirectory(legacyStorage)) {
