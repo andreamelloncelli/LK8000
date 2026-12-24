@@ -212,22 +212,3 @@ std::string http_session::request_impl(const std::string& url, const optional_st
   }
   return {};
 }
-
-#ifndef DOCTEST_CONFIG_DISABLE
-#include <doctest/doctest.h>
-
-TEST_CASE("http_session strict mode") {
-  http_session http;
-  CHECK_FALSE(http.strict());
-  CHECK(http.allowed("http://example.org/"));
-
-  http.set_strict(true);
-  CHECK_FALSE(http.allowed("http://example.org/"));
-  CHECK_FALSE(http.allowed("ftp://example.org/"));
-  CHECK(http.allowed("https://example.org/") == http_session::ssl_available());
-  // refused before any network access
-  CHECK(http.post("http://127.0.0.1:9/", "a=b").empty());
-  CHECK(http.request("http://127.0.0.1:9/").empty());
-}
-
-#endif  // DOCTEST_CONFIG_DISABLE

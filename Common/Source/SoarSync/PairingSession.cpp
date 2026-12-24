@@ -153,6 +153,21 @@ bool IsUrl(const std::string& url, std::string_view path) {
 
 }  // namespace
 
+// Here rather than in http_session.cpp: on Android that file is built in its own library without doctest.
+TEST_CASE("http_session strict mode") {
+  http_session http;
+  CHECK_FALSE(http.strict());
+  CHECK(http.allowed("http://example.org/"));
+
+  http.set_strict(true);
+  CHECK_FALSE(http.allowed("http://example.org/"));
+  CHECK_FALSE(http.allowed("ftp://example.org/"));
+  CHECK(http.allowed("https://example.org/") == http_session::ssl_available());
+  // refused before any network access
+  CHECK(http.post("http://127.0.0.1:9/", "a=b").empty());
+  CHECK(http.request("http://127.0.0.1:9/").empty());
+}
+
 TEST_CASE("SoarSync pairing session") {
   std::atomic<int> polls{0};
   std::atomic<bool> stored{false};
