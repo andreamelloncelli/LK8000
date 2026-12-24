@@ -28,7 +28,7 @@ constexpr std::string_view kClientId = "lk8000";
 constexpr std::string_view kScope = "flights:write";
 constexpr size_t kMaxDeviceName = 60;
 // Soar Studio develop environment until it has its own domain; the pilot can change it.
-constexpr std::string_view kDefaultServer = "https://web-develop-74a1f5a9.up.railway.app";
+constexpr std::string_view kDefaultServer = "https://soar-studio-development-74a1f5a9.up.railway.app";
 
 // "https://host[:port]" in lowercase without path or final slash; empty unless https.
 std::optional<std::string> NormaliseServer(std::string_view address);
