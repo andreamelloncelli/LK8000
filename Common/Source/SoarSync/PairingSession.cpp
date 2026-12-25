@@ -128,6 +128,9 @@ void RevokeJob::Work() {
 
 #ifndef DOCTEST_CONFIG_DISABLE
 #include <doctest/doctest.h>
+#include <cstdlib>
+#include <fstream>
+#include <thread>
 #include <atomic>
 #include <thread>
 
@@ -279,6 +282,46 @@ TEST_CASE("SoarSync pairing session") {
     StopAll();
     CHECK(calls == 1);
   }
+}
+
+// Runs only with SOARSYNC_E2E=<https origin of a running Soar Studio>: real strict
+// transport, real server. The user code goes to SOARSYNC_E2E_CODE_FILE so a script can
+// approve it on the website side; then the refresh token is given back with RevokeJob.
+TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("SOARSYNC_E2E") == nullptr)) {
+  const std::string origin = std::getenv("SOARSYNC_E2E");
+  const char* code_file = std::getenv("SOARSYNC_E2E_CODE_FILE");
+  REQUIRE(code_file != nullptr);
+  std::string refresh;
+  auto save = [&](const std::string& o, const Tokens& tokens) {
+    CHECK(o == origin);
+    refresh = tokens.refresh_token;
+    return !refresh.empty();
+  };
+  auto session = std::make_shared<PairingSession>(origin, "LK8000 e2e", save, [](const Tokens&) {});
+  Adopt(session);
+  const auto wait = [&](auto done, int seconds) {
+    for (int i = 0; i < seconds * 10 && !done(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return done();
+  };
+  REQUIRE_MESSAGE(wait([&]() { return session->Snapshot().state == DevicePairing::State::WaitingForPilot; }, 20),
+                  "no user code; failure: " << session->Snapshot().failure);
+  const auto view = session->Snapshot();
+  CHECK(view.link.rfind(origin + "/", 0) == 0);
+  {
+    std::ofstream out(code_file);
+    out << view.user_code << "\n";
+  }
+  REQUIRE_MESSAGE(wait([&]() { return session->Finished(); }, 120), "never approved");
+  CHECK(session->Snapshot().state == DevicePairing::State::Connected);
+  CHECK_FALSE(session->Snapshot().account_name.empty());
+  CHECK(refresh.rfind("sst_r_", 0) == 0);
+  MESSAGE("connected to account: " << session->Snapshot().account_name);
+  auto revoke = std::make_shared<RevokeJob>(origin, refresh);
+  Adopt(revoke);
+  CHECK(wait([&]() { return revoke->Finished(); }, 20));
+  ReapFinished();
 }
 
 #endif  // DOCTEST_CONFIG_DISABLE
