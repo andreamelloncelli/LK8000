@@ -33,10 +33,14 @@ class dlgTracking final {
   void OnRadar(DataField* Sender, DataField::DataAccessKind_t Mode);
   void OnDeviceID(DataField* Sender, DataField::DataAccessKind_t Mode);
   void OnCopyDeviceID(WndButton* Sender);
+  void OnSoarSync(WndButton* Sender);
 
   void ShowFrame(WndForm* pForm, const TCHAR* WndName, std::initializer_list<tracking::platform> platform);
 
   void UpdateTypeUI(WndForm* pForm);
 
   tracking::Profile& _profile;
+  // Soar Studio is listed with the platforms but is not a tracking profile:
+  // choosing it shows a button to the pairing screen, and nothing is added.
+  bool _soar_studio = false;
 };

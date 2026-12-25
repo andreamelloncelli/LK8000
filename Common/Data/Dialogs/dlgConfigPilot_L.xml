@@ -2,7 +2,6 @@
 <PMML version="3.0" xmlns="http://www.dmg.org/PMML-3-0" xmlns:xsi="http://www.w3.org/2001/XMLSchema_instance" xsi:noNamespaceSchemaLocation="Dialog.xsd">
   <WndForm Name="frmConfiguration" Type="Dialog" X="0" Y="0" Width="320" Height="240" Caption="_@M195_" Font="2" >
     <WndButton Name="cmdClose" Caption="_@M186_" X="3" Y="178" Width="62"  Height="42" Font="2" OnClickNotify="OnCloseClicked" Tag="3" />
-    <WndButton Name="cmdSoarSync" Caption="_@M2527_" X="3" Y="130" Width="62"  Height="42" Font="2" OnClickNotify="OnSoarSyncClicked" />
     <WndFrame Name="frmPilot" X="70" Y="1" Width="-1" Height="222" Font="2">
       <WndProperty Caption="_@M525_" X="2" Y="-1" Width="-2" Height="44" Keyboard="1" Font="2" CaptionWidth="0">
         <DataField DataType="string" OnDataAccess="OnPilotName" />

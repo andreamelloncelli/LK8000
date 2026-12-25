@@ -72,5 +72,9 @@
         </WndProperty>
         <WndButtonImage Name="btCopyDeviceID" Caption="Copy" X="0" Y="-999" Width="22" Height="22" Font="2" OnClickNotify="OnCopyDeviceID" />
     </WndFrame>
+    <WndFrame Name="frmSoarSync" X="1" Y="55" Width="-1" Height="-1">
+        <WndFrame Caption="_@M2542_" X="2" Y="4" Width="-2" Height="66" Font="2" />
+        <WndButton Caption="_@M2527_" X="2" Y="-1" Width="-2" Height="33" Font="2" OnClickNotify="OnSoarSync" />
+    </WndFrame>
 </WndForm>
 </PMML>

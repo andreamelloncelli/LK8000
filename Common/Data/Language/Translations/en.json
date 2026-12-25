@@ -2668,5 +2668,6 @@
     "_@M002538_": "No answer from the server. Check network, date and time",
     "_@M002539_": "The address must start with https://",
     "_@M002540_": "Unexpected answer from the server",
-    "_@M002541_": "Code"
+    "_@M002541_": "Code",
+    "_@M002542_": "Links this device to your Soar Studio account with a one-time code. It does not send your position in flight."
 }

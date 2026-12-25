@@ -16,6 +16,7 @@
 #include "Asset.hpp"
 #include "ScreenGeometry.h"
 #include "Form/Clipboard.h"
+#include "dlgSoarSync.h"
 
 namespace {
 
@@ -40,18 +41,24 @@ void dlgTracking::OnTrackingType(DataField* Sender,
         PlatformLabel(tracking::platform::traccar),
         PlatformLabel(tracking::platform::puretrack)
     });
+#ifndef UNICODE
+    Sender->addEnumText(MsgToken<2527>());  // Soar Studio, after the platforms
+#endif
   }
+  const unsigned soar_studio_index = static_cast<unsigned>(tracking::platform::puretrack) + 1;
 
   auto& wp = Sender->GetOwner();
   auto pForm = wp.GetParentWndForm();
 
   switch (Mode) {
     case DataField::daGet:
-      Sender->Set(static_cast<unsigned>(_profile.protocol));
+      Sender->Set(_soar_studio ? soar_studio_index : static_cast<unsigned>(_profile.protocol));
       break;
     case DataField::daPut:
     case DataField::daChange:
-      _profile.protocol = static_cast<tracking::platform>(Sender->GetAsInteger());
+      _soar_studio = static_cast<unsigned>(Sender->GetAsInteger()) == soar_studio_index;
+      _profile.protocol = _soar_studio ? tracking::platform::none
+                                       : static_cast<tracking::platform>(Sender->GetAsInteger());
       if (_profile.protocol == tracking::platform::livetrack24) {
         if (_profile.server.empty()) {
           _profile.server = "www.livetrack24.com";
@@ -233,7 +240,16 @@ void dlgTracking::UpdateTypeUI(WndForm* pForm) {
     ShowFrame(pForm, _T("frmOsmAnd"),
               {tracking::platform::osmand, tracking::platform::traccar});
     ShowFrame(pForm, _T("frmPureTrack"), {tracking::platform::puretrack});
+    if (auto frm = pForm->FindByName(_T("frmSoarSync"))) {
+      frm->SetVisible(_soar_studio);
+    }
   }
+}
+
+void dlgTracking::OnSoarSync(WndButton*) {
+#ifndef UNICODE
+  dlgSoarSyncShowModal();
+#endif
 }
 
 int dlgTracking::DoModal() {
@@ -262,6 +278,8 @@ int dlgTracking::DoModal() {
                      std::bind(&dlgTracking::OnDeviceID, this, _1, _2)),
       callback_entry("OnCopyDeviceID",
                      std::bind(&dlgTracking::OnCopyDeviceID, this, _1)),
+      callback_entry("OnSoarSync",
+                     std::bind(&dlgTracking::OnSoarSync, this, _1)),
       EndCallbackEntry()
   };
 
