@@ -4,9 +4,10 @@
    See CREDITS.TXT file for authors and copyrights
 */
 
-// Soar Studio sync screen: shows the code, its QR and a button that opens the
-// link; the pilot confirms on the website. The pairing runs in the background
-// (SoarSync/PairingSession), so the screen only reads its state.
+// Soar Studio panel of the Tracking profile screen: server address, status, the code,
+// its QR and a button that opens the link; the pilot confirms on the website. The
+// pairing runs in the background (SoarSync/PairingSession), so the panel only reads
+// its state.
 
 #include "dlgSoarSync.h"
 
@@ -76,18 +77,41 @@ void SetText(WndForm* form, const TCHAR* name, const std::string& text, std::str
     return;
   }
   shown = text;
-  if (auto* wp = form->FindByName<WndProperty>(name)) {
+  // FindByName<WndProperty> asserts on a frame: look the control up, then ask what it is
+  WindowControl* w = form->FindByName(name);
+  if (auto* wp = dynamic_cast<WndProperty*>(w)) {
     wp->SetText(to_tstring(text).c_str());
     wp->RefreshDisplay();
-  } else if (auto* w = form->FindByName(name)) {
+  } else if (w) {
     w->SetCaption(to_tstring(text).c_str());  // a frame: wraps long text over its lines
   }
 }
 
 std::string shown_server;
 
+// A frame wraps only at spaces, and an address has none: break it before dots so the
+// whole address shows, on lines of at most `width` characters where the parts allow.
+std::string WrapAddress(const std::string& address, size_t width) {
+  constexpr std::string_view scheme = "https://";
+  const bool has_scheme = address.rfind(scheme, 0) == 0;
+  std::string rest = has_scheme ? address.substr(scheme.size()) : address;
+  std::string text = has_scheme ? std::string(scheme) + "\n" : std::string();
+  std::string line;
+  while (!rest.empty()) {
+    const size_t dot = rest.find('.', 1);
+    const std::string part = rest.substr(0, dot);
+    rest = (dot == std::string::npos) ? std::string() : rest.substr(dot);
+    if (!line.empty() && line.size() + part.size() > width) {
+      text += line + "\n";
+      line.clear();
+    }
+    line += part;
+  }
+  return text + line;
+}
+
 void ShowServer(WndForm* form) {
-  SetText(form, _T("frmServer"), to_utf8(MsgToken<2528>()) + ": " + server_address, shown_server);
+  SetText(form, _T("frmServer"), to_utf8(MsgToken<2528>()) + ": " + WrapAddress(server_address, 34), shown_server);
 }
 
 void SetCaption(WndForm* form, const TCHAR* name, const TCHAR* caption) {
@@ -159,10 +183,9 @@ void Update(WndForm* form) {
   }
 }
 
-bool OnTimer(WndForm* form) {
-  Update(form);
-  return true;
-}
+}  // namespace
+
+namespace soarsync_panel {
 
 void OnPaintQr(WndOwnerDrawFrame* sender, LKSurface& surface) {
   const RECT rc = sender->GetClientRect();
@@ -259,22 +282,7 @@ void OnOpenClicked(WndButton*) {
 #endif
 }
 
-void OnCloseClicked(WndButton* button) {
-  button->GetParentWndForm()->SetModalResult(mrOK);
-}
-
-}  // namespace
-
-void dlgSoarSyncShowModal() {
-  CallBackTableEntry_t CallBackTable[] = {
-      CallbackEntry(OnServerClicked),
-      CallbackEntry(OnPaintQr),
-      CallbackEntry(OnConnectClicked),
-      CallbackEntry(OnOpenClicked),
-      CallbackEntry(OnCloseClicked),
-      EndCallbackEntry()
-  };
-
+void Open(WndForm* form) {
   server_address = LoadServer();
   link_path = LinkPath();
   ReloadLink();
@@ -282,18 +290,17 @@ void dlgSoarSyncShowModal() {
   shown_status = "-";
   shown_server = "-";
   shown_code = "-";
-  shown_connected = true;  // forces the first caption
+  shown_connected = !stored.has_value();  // the opposite of the truth: the first Update sets the caption
   qr.reset();
+  ShowServer(form);
+  Update(form);
+}
 
-  std::unique_ptr<WndForm> form(dlgLoadFromXML(CallBackTable, IDR_XML_SOARSYNC));
-  if (!form) {
-    return;
-  }
-  ShowServer(form.get());
-  Update(form.get());
-  form->SetTimerNotify(500, OnTimer);
-  form->ShowModal();
+void Tick(WndForm* form) {
+  Update(form);
+}
 
+void Close() {
   // Closing the screen ends a pairing that has not finished; nothing is stored.
   if (session && session->Snapshot().state != State::Connected) {
     session->Cancel();
@@ -302,5 +309,18 @@ void dlgSoarSyncShowModal() {
   stored.reset();  // the refresh token leaves memory with the screen
   ReapFinished();
 }
+
+}  // namespace soarsync_panel
+
+#ifndef DOCTEST_CONFIG_DISABLE
+#include <doctest/doctest.h>
+
+TEST_CASE("Soar Studio panel wraps the server address before dots") {
+  CHECK(WrapAddress("https://soar-studio-development-74a1f5a9.up.railway.app", 34) ==
+        "https://\nsoar-studio-development-74a1f5a9\n.up.railway.app");
+  CHECK(WrapAddress("https://soar.example.org", 34) == "https://\nsoar.example.org");
+  CHECK(WrapAddress("https://web-soar-studio-pr-10.up.railway.app", 34) == "https://\nweb-soar-studio-pr-10.up.railway\n.app");
+}
+#endif  // DOCTEST_CONFIG_DISABLE
 
 #endif  // UNICODE

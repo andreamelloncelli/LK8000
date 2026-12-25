@@ -73,8 +73,15 @@
         <WndButtonImage Name="btCopyDeviceID" Caption="Copy" X="0" Y="-999" Width="22" Height="22" Font="2" OnClickNotify="OnCopyDeviceID" />
     </WndFrame>
     <WndFrame Name="frmSoarSync" X="1" Y="55" Width="-1" Height="-1">
-        <WndFrame Caption="_@M2542_" X="2" Y="4" Width="-2" Height="66" Font="2" />
-        <WndButton Caption="_@M2527_" X="2" Y="-1" Width="-2" Height="33" Font="2" OnClickNotify="OnSoarSync" />
+        <!-- frames wrap long text: the whole address and any error stay readable -->
+        <WndFrame Caption="_@M2542_" X="2" Y="2" Width="-2" Height="50" Font="2" />
+        <WndFrame Name="frmServer" X="2" Y="54" Width="-2" Height="56" Font="2" />
+        <WndButton Name="cmdServer" Caption="_@M2528_" X="2" Y="112" Width="77" Height="30" Font="2" OnClickNotify="OnSoarServer" />
+        <WndButton Name="cmdConnect" Caption="_@M2529_" X="81" Y="112" Width="77" Height="30" Font="2" OnClickNotify="OnSoarConnect" />
+        <WndButton Name="cmdOpen" Caption="_@M2531_" X="160" Y="112" Width="-2" Height="30" Font="2" OnClickNotify="OnSoarOpen" />
+        <WndFrame Name="frmStatus" X="2" Y="144" Width="-2" Height="54" Font="2" />
+        <WndProperty Name="prpCode" Caption="_@M2541_" X="2" Y="200" Width="-2" Height="28" Font="1" CaptionWidth="60" ReadOnly="1" />
+        <WndOwnerDrawFrame Name="frmQr" X="2" Y="230" Width="-2" Height="-2" Font="2" OnPaint="OnSoarPaintQr" />
     </WndFrame>
 </WndForm>
 </PMML>

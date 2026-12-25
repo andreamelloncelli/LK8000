@@ -246,12 +246,6 @@ void dlgTracking::UpdateTypeUI(WndForm* pForm) {
   }
 }
 
-void dlgTracking::OnSoarSync(WndButton*) {
-#ifndef UNICODE
-  dlgSoarSyncShowModal();
-#endif
-}
-
 int dlgTracking::DoModal() {
   using std::placeholders::_1;
   using std::placeholders::_2;
@@ -278,8 +272,12 @@ int dlgTracking::DoModal() {
                      std::bind(&dlgTracking::OnDeviceID, this, _1, _2)),
       callback_entry("OnCopyDeviceID",
                      std::bind(&dlgTracking::OnCopyDeviceID, this, _1)),
-      callback_entry("OnSoarSync",
-                     std::bind(&dlgTracking::OnSoarSync, this, _1)),
+#ifndef UNICODE
+      callback_entry("OnSoarServer", soarsync_panel::OnServerClicked),
+      callback_entry("OnSoarConnect", soarsync_panel::OnConnectClicked),
+      callback_entry("OnSoarOpen", soarsync_panel::OnOpenClicked),
+      callback_entry("OnSoarPaintQr", soarsync_panel::OnPaintQr),
+#endif
       EndCallbackEntry()
   };
 
@@ -304,5 +302,16 @@ int dlgTracking::DoModal() {
 
   UpdateTypeUI(pForm.get());
 
+#ifndef UNICODE
+  soarsync_panel::Open(pForm.get());
+  pForm->SetTimerNotify(500, [](WndForm* form) {
+    soarsync_panel::Tick(form);
+    return true;
+  });
+  const int result = pForm->ShowModal();
+  soarsync_panel::Close();
+  return result;
+#else
   return pForm->ShowModal();
+#endif
 }
