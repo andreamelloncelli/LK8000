@@ -22,6 +22,9 @@ class dlgTracking final {
 
   int DoModal();
 
+  // Opens with Soar Studio chosen, for its row in the Tracking profile list.
+  void SelectSoarStudio() { _soar_studio = true; }
+
  private:
   void OnTrackingType(DataField* Sender, DataField::DataAccessKind_t Mode);
   void OnServer(DataField* Sender, DataField::DataAccessKind_t Mode);

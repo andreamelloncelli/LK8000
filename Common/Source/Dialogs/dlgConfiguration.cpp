@@ -40,6 +40,7 @@
 #include "Bitmaps.h"
 #include "Screen/LKIcon.h"
 #include "Dialogs/dlgTracking.h"
+#include "Dialogs/dlgSoarSync.h"
 #include "Tracking/http_session.h"
 #include "MapDraw/Terrain/ColorRamps.h"
 
@@ -508,10 +509,39 @@ static void OnPilotName(DataField* Sender,
   }
 }
 
+// Soar Studio is not a tracking profile, but when this device is linked it shows as one
+// more row after the profiles: Enter or Edit open its panel, Delete unlinks.
+struct SoarStudioRow {
+  bool shown = false;
+  std::string origin;
+  std::string account;
+};
+static SoarStudioRow soar_row;
+
+static void RefreshSoarStudioRow() {
+#ifndef UNICODE
+  soar_row.shown = soarsync_panel::Linked(soar_row.origin, soar_row.account);
+#endif
+}
+
+static bool IsSoarStudioRow(size_t index) {
+  return soar_row.shown && index == tracking::profiles.size();
+}
+
+static void OpenSoarStudio() {
+  tracking::Profile unused;
+  dlgTracking dlg(unused);
+  dlg.SelectSoarStudio();
+  dlg.DoModal();
+}
+
 static void OnTrackingListEnter(WndListFrame* Sender,
                                 WndListFrame::ListInfo_t* ListInfo) {
   size_t ItemIndex = ListInfo->ItemIndex + ListInfo->ScrollIndex;
-  if (ItemIndex < tracking::profiles.size()) {
+  if (IsSoarStudioRow(ItemIndex)) {
+    OpenSoarStudio();
+    Sender->ResetList();
+  } else if (ItemIndex < tracking::profiles.size()) {
     auto& profile = tracking::profiles[ItemIndex];
     dlgTracking dlg(profile);
     dlg.DoModal();
@@ -533,18 +563,21 @@ static void OnTrackingAddClicked(WndButton* pWnd) {
   dlg.DoModal();
   if (profile.protocol != tracking::platform::none) {
     tracking::profiles.push_back(profile);
-    auto list = FindTrackingList(pWnd);
-    if (list) {
-      list->ResetList();
-    }
-  } 
+  }
+  // also after choosing Soar Studio, which adds no profile but may have linked the device
+  if (auto list = FindTrackingList(pWnd)) {
+    list->ResetList();
+  }
 }
 
 static void OnTrackingEditClicked(WndButton* pWnd) {
   auto list = FindTrackingList(pWnd);
   if (list) {
     size_t ItemIndex = list->GetItemIndex();
-    if (ItemIndex < tracking::profiles.size()) {
+    if (IsSoarStudioRow(ItemIndex)) {
+      OpenSoarStudio();
+      list->ResetList();
+    } else if (ItemIndex < tracking::profiles.size()) {
       auto& profile = tracking::profiles[ItemIndex];
       dlgTracking dlg(profile);
       dlg.DoModal();
@@ -557,6 +590,16 @@ static void OnTrackingDeleteClicked(WndButton* pWnd) {
   auto list = FindTrackingList(pWnd);
   if (list) {
     size_t ItemIndex = list->GetItemIndex();
+#ifndef UNICODE
+    if (IsSoarStudioRow(ItemIndex)) {
+      if (MessageBoxX(MsgToken<2543>(),  // "Disconnect this device from Soar Studio?"
+                      MsgToken<2527>(), mbYesNo) == IdYes) {
+        soarsync_panel::Disconnect();
+        list->ResetList();
+      }
+      return;
+    }
+#endif
     if (ItemIndex < tracking::profiles.size()) {
       if (MessageBoxX(MsgToken<2379>(),  // "Delete Profile?"
                       MsgToken<2281>(), mbYesNo) == IdYes) {
@@ -570,7 +613,8 @@ static void OnTrackingDeleteClicked(WndButton* pWnd) {
 static void OnTrackingListInfo(WndListFrame* Sender,
                                WndListFrame::ListInfo_t* ListInfo) {
   if (ListInfo->DrawIndex == -1) {
-    ListInfo->ItemCount = tracking::profiles.size();
+    RefreshSoarStudioRow();
+    ListInfo->ItemCount = tracking::profiles.size() + (soar_row.shown ? 1 : 0);
   }
 }
 
@@ -687,6 +731,16 @@ static void OnTrackingPaintListItem(WndOwnerDrawFrame* Sender, LKSurface& Surfac
       auto& profile = tracking::profiles[DrawListIndex];
       DrawTracking(profile, Surface, rcClient);
     }
+#ifndef UNICODE
+    else if (IsSoarStudioRow(DrawListIndex)) {
+      PixelRect rcText(Sender->GetClientRect());
+      rcText.Offset(NIBLSCALE(19), 0);  // aligned with the profiles' text, after their logo
+      Surface.SetTextColor(clBlack);
+      const std::string host = soar_row.origin.substr(soar_row.origin.find("://") == std::string::npos ? 0 : soar_row.origin.find("://") + 3);
+      const std::string text = std::string(MsgToken<2527>()) + ": " + soar_row.account + " (" + host + ")";
+      Surface.DrawText(rcText.GetTopLeft(), text.c_str());
+    }
+#endif
   }
 }
 

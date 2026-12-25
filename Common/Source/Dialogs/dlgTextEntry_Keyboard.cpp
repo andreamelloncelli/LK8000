@@ -22,7 +22,7 @@
 static bool first= false;
 static WndProperty * wKeyboardPopupWndProperty = nullptr;
 
-#define MAX_TEXTENTRY 40
+#define MAX_TEXTENTRY 128  // was 40: a server address such as https://web-soar-studio-pr-10.up.railway.app is longer
 static unsigned int cursor = 0;
 static unsigned int max_width = MAX_TEXTENTRY;
 static TCHAR edittext[MAX_TEXTENTRY];
@@ -256,7 +256,8 @@ static void OnPaste(WndButton* Sender) {
     first = false;
   }
 
-  size_t available = std::size(edittext) - cursor;
+  // within the caller's width too, so what is shown is what is kept on Ok
+  size_t available = (max_width > cursor) ? max_width - cursor : 0;
   if (available > 0) {
     clipboard_text = std::regex_replace(clipboard_text, std::basic_regex<TCHAR>(_T("[\r\n]")), _T(" "));
 

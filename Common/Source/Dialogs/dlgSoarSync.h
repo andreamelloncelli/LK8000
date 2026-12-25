@@ -11,6 +11,8 @@
 
 #ifndef UNICODE
 
+#include <string>
+
 class WndForm;
 class WndButton;
 class WndOwnerDrawFrame;
@@ -24,6 +26,11 @@ void Open(WndForm* form);
 void Tick(WndForm* form);
 // After the screen closes: ends an unfinished pairing and drops the token from memory.
 void Close();
+
+// For the Tracking profile list: whether this device is linked, to which server and
+// account (no token is returned); and unlinking from that list.
+bool Linked(std::string& origin, std::string& account);
+void Disconnect();
 
 // Buttons and drawing of the panel.
 void OnServerClicked(WndButton* button);

@@ -296,6 +296,25 @@ void Open(WndForm* form) {
   Update(form);
 }
 
+bool Linked(std::string& origin, std::string& account) {
+  auto link = LoadLink(LinkPath());
+  if (!link) {
+    return false;
+  }
+  origin = link->origin;
+  account = link->account_name;
+  return true;
+}
+
+void Disconnect() {
+  const std::string path = LinkPath();
+  if (auto link = LoadLink(path)) {
+    ForgetLink(path);
+    RevokeInBackground(*link);
+  }
+  ReapFinished();
+}
+
 void Tick(WndForm* form) {
   Update(form);
 }
