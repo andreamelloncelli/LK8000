@@ -145,7 +145,14 @@ void SessionLog::Line(std::string_view text) {
 #include <sstream>
 #include <unistd.h>
 
-TEST_CASE("SoarSync session log") {
+// Tests also run when a debug build starts; on a device there is no /tmp, so these skip there.
+#if defined(ANDROID) || defined(KOBO)
+constexpr bool kOnDevice = true;
+#else
+constexpr bool kOnDevice = false;
+#endif
+
+TEST_CASE("SoarSync session log" * doctest::skip(kOnDevice)) {
   using namespace soarsync;
   CHECK(Scrub("refresh sst_r_abcDEF123-_x done") == "refresh [token] done");
   CHECK(Scrub("code BCDF-GHJK in text, also XBCDF-GHJKX") == "code [code] in text, also X[code]X");
@@ -157,7 +164,8 @@ TEST_CASE("SoarSync session log") {
   CHECK_FALSE(IsSessionLogName("pairing-20261225-093500.txt"));
 
   char tmpl[] = "/tmp/soarsync-log-XXXXXX";
-  const std::string folder = mkdtemp(tmpl);
+  REQUIRE(mkdtemp(tmpl) != nullptr);  // never build a string from a null pointer
+  const std::string folder = tmpl;
   std::ofstream(folder + "/keep-me.log") << "not ours";
   for (int i = 0; i < 25; ++i) {
     char name[64];

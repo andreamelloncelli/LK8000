@@ -39,11 +39,6 @@ jobs:
         working-directory: ./android-studio
         run: ./gradlew --no-daemon app:assembleSync
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v5
-        with:
-          name: LK8000-sync-apk
-          path: android-studio/app/build/outputs/apk/sync/*.apk
 
       # A fixed pre-release, so a phone can download the APK from one link without signing in.
       - name: Publish APK to the sync-test pre-release

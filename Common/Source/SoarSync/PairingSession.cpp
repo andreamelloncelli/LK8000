@@ -403,9 +403,17 @@ TEST_CASE("SoarSync pairing session") {
   }
 }
 
-TEST_CASE("SoarSync session log keeps no secrets") {
+// Also run when a debug build starts: on a device (no /tmp, and three seconds of polling) it skips.
+#if defined(ANDROID) || defined(KOBO)
+constexpr bool kOnDevice = true;
+#else
+constexpr bool kOnDevice = false;
+#endif
+
+TEST_CASE("SoarSync session log keeps no secrets" * doctest::skip(kOnDevice)) {
   char tmpl[] = "/tmp/soarsync-pairlog-XXXXXX";
-  const std::string folder = mkdtemp(tmpl);
+  REQUIRE(mkdtemp(tmpl) != nullptr);
+  const std::string folder = tmpl;
   std::atomic<int> polls{0};
   Transport fake = [&](const std::string& url, const std::string&) -> std::string {
     if (IsUrl(url, kAuthorizePath)) {
@@ -452,7 +460,8 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
     return !refresh.empty();
   };
   char tmpl[] = "/tmp/soarsync-e2e-XXXXXX";
-  const std::string log_folder = mkdtemp(tmpl);  // the home folder is not set up in test runs
+  REQUIRE(mkdtemp(tmpl) != nullptr);
+  const std::string log_folder = tmpl;  // the home folder is not set up in test runs
   auto session = std::make_shared<PairingSession>(origin, "LK8000 e2e", save, [](const Tokens&) {}, std::nullopt, log_folder);
   Adopt(session);
   const auto wait = [&](auto done, int seconds) {
