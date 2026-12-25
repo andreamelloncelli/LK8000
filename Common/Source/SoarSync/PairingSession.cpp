@@ -449,6 +449,10 @@ TEST_CASE("SoarSync session log keeps no secrets" * doctest::skip(kOnDevice)) {
 // Runs only with SOARSYNC_E2E=<https origin of a running Soar Studio>: real strict
 // transport, real server. The user code goes to SOARSYNC_E2E_CODE_FILE so a script can
 // approve it on the website side; then the refresh token is given back with RevokeJob.
+#include "FlightSync.h"
+#include "TokenStore.h"
+#include <sys/stat.h>
+
 TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("SOARSYNC_E2E") == nullptr)) {
   const std::string origin = std::getenv("SOARSYNC_E2E");
   const char* code_file = std::getenv("SOARSYNC_E2E_CODE_FILE");
@@ -483,6 +487,34 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
   CHECK_FALSE(session->Snapshot().account_name.empty());
   CHECK(refresh.rfind("sst_r_", 0) == 0);
   MESSAGE("connected to account: " << session->Snapshot().account_name);
+  // With SOARSYNC_E2E_IGC=<a valid IGC file>: the flight goes up, then a second run sends nothing.
+  if (const char* igc = std::getenv("SOARSYNC_E2E_IGC")) {
+    const std::string folder = log_folder + "/logger";
+    REQUIRE(mkdir(folder.c_str(), 0700) == 0);
+    {
+      std::ifstream in(igc, std::ios::binary);
+      REQUIRE(in.good());
+      std::ofstream(folder + "/flight-01.igc", std::ios::binary) << in.rdbuf();
+    }
+    REQUIRE(SaveLink(log_folder + "/link.txt", {origin, refresh, "e2e"}));
+    SessionLog sync_log(log_folder, "sync");
+    SyncEnv env;
+    env.origin = origin;
+    env.link_path = log_folder + "/link.txt";
+    env.state_path = log_folder + "/flights.txt";
+    env.cache_path = log_folder + "/hashes.txt";
+    env.logger_folder = folder;
+    env.http = StrictHttp();
+    env.now = [] { return static_cast<int64_t>(time(nullptr)) + 120; };  // past the settle time
+    env.log = [&sync_log](const std::string& text) { sync_log.Line(text); };
+    env.whole_archive = true;
+    SyncReport report = RunSync(env);
+    CHECK_MESSAGE(report.sent == 1, "stopped by: " << report.stopped_by);
+    CHECK(report.failed == 0);
+    report = RunSync(env);
+    CHECK(report.nothing_to_do);
+    refresh = LoadLink(env.link_path)->refresh_token;  // rotated by the runs
+  }
   auto revoke = std::make_shared<RevokeJob>(origin, refresh, std::nullopt, log_folder);
   Adopt(revoke);
   CHECK(wait([&]() { return revoke->Finished(); }, 20));

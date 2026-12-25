@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -60,9 +61,19 @@ class HashCache {
   std::map<std::string, FlightFile> entries;
 };
 
-// Closed IGC files of the folder (settled for kSettleSeconds before `now`),
-// hashing only those the cache does not know. `hashed` counts the new hashes.
-std::vector<FlightFile> ScanFlights(const std::string& folder, HashCache& cache, int64_t now, size_t* hashed = nullptr);
+// Larger files are not IGC flights a logger writes: they are neither hashed nor listed.
+constexpr uint64_t kMaxScannedBytes = 8 * 1024 * 1024;
+
+struct ScanOptions {
+  int64_t listed_from = INT64_MIN;    // older files are not hashed nor listed (they stay in the cache)
+  std::function<bool()> stopped;      // checked before each file: the scan ends early
+};
+
+// Closed regular IGC files of the folder (settled for kSettleSeconds before `now`; a modification
+// time in the future counts as settled), hashing only those the cache does not know.
+// `hashed` counts the new hashes.
+std::vector<FlightFile> ScanFlights(const std::string& folder, HashCache& cache, int64_t now, size_t* hashed = nullptr,
+                                    const ScanOptions& options = {});
 
 }  // namespace soarsync
 

@@ -161,27 +161,35 @@ void HashCache::KeepOnly(const std::vector<std::string>& names) {
   }
 }
 
-std::vector<FlightFile> ScanFlights(const std::string& folder, HashCache& cache, int64_t now, size_t* hashed) {
+std::vector<FlightFile> ScanFlights(const std::string& folder, HashCache& cache, int64_t now, size_t* hashed,
+                                    const ScanOptions& options) {
   std::vector<FlightFile> out;
   std::vector<std::string> seen;
   size_t count = 0;
   const std::string pattern = folder + "/*.igc";  // matched without regard to letter case
   for (lk::filesystem::directory_iterator it(pattern.c_str()); it; ++it) {
+    if (options.stopped && options.stopped()) {
+      break;
+    }
     if (it.isDirectory() || !IsIgcName(it.getName())) {
       continue;
     }
     const std::string name = it.getName();
     const std::string path = folder + "/" + name;
     struct stat st = {};
-    if (stat(path.c_str(), &st) != 0) {
-      continue;
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+      continue;  // a pipe or a device would block the hashing
     }
     const int64_t mtime = static_cast<int64_t>(st.st_mtime);
-    if (now - mtime < kSettleSeconds) {
+    const int64_t age = now - mtime;
+    if (age >= 0 && age < kSettleSeconds) {
       continue;  // probably still being written
     }
     seen.push_back(name);
     const uint64_t size = static_cast<uint64_t>(st.st_size);
+    if (size > kMaxScannedBytes || mtime < options.listed_from) {
+      continue;
+    }
     if (const FlightFile* known = cache.Find(name, size, mtime)) {
       out.push_back(*known);
       continue;
@@ -195,7 +203,9 @@ std::vector<FlightFile> ScanFlights(const std::string& folder, HashCache& cache,
     out.push_back(f);
     ++count;
   }
-  cache.KeepOnly(seen);
+  if (!(options.stopped && options.stopped())) {
+    cache.KeepOnly(seen);  // a scan that ended early has not seen every file
+  }
   std::sort(out.begin(), out.end(), [](const FlightFile& a, const FlightFile& b) { return a.name < b.name; });
   if (hashed) {
     *hashed = count;

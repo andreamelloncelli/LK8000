@@ -39,6 +39,7 @@
 #include "IO/Async/GlobalIOThread.hpp"
 #include "Tracking/Tracking.h"
 #include "SoarSync/Jobs.h"
+#include "SoarSync/FlightSync.h"
 #include "OS/Sleep.h"
 
 WndMain::WndMain() : WndMainBase(), _MouseButtonDown(), _isRunning() {
@@ -322,6 +323,16 @@ void WndMain::OnTimer() {
 
             StartupStore(_T(". ProgramStarted=NormalOp %s"), WhatTimeIsIt());
             StartupLogFreeRamAndStorage();
+#ifndef UNICODE
+            // flights recorded while the device had no network go out a minute after start
+            soarsync::RequestSync(static_cast<int64_t>(time(nullptr)) + 60, false);
+#endif
         }
+#ifndef UNICODE
+        if (ProgramStarted == psNormalOp) {
+            // held while flying, and while the logger records: its file is not finished
+            soarsync::SyncTick(CALCULATED_INFO.Flying || LoggerActive);
+        }
+#endif
     }
 }

@@ -93,7 +93,7 @@ std::optional<StoredLink> LinkFor(const std::string& path, std::string_view orig
 
 namespace {
 
-std::string PrivatePath(const char* name) {
+std::string PrivatePathImpl(const char* name) {
 #ifdef ANDROID
   if (auto* activity = LK8000Activity::Get()) {
     const std::string dir = activity->GetPrivateFilesDir();
@@ -112,8 +112,12 @@ std::string PrivatePath(const char* name) {
 
 }  // namespace
 
+std::string PrivatePath(const char* name) {
+  return PrivatePathImpl(name);
+}
+
 std::string LinkPath() {
-  return PrivatePath("soarsync-link.json");
+  return PrivatePathImpl("soarsync-link.json");
 }
 
 std::string LoadServer() {

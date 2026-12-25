@@ -835,6 +835,7 @@ add_library( LK8000 SHARED
 	Common/Source/Tracking/LiveTrack24V2Handler.cpp
 	Common/Source/Tracking/Tracking.cpp
     Common/Source/SoarSync/FlightIndex.cpp
+    Common/Source/SoarSync/FlightSync.cpp
     Common/Source/SoarSync/DevicePairing.cpp
     Common/Source/SoarSync/PairingSession.cpp
     Common/Source/SoarSync/Jobs.cpp

@@ -43,6 +43,9 @@ std::optional<StoredLink> LinkFor(const std::string& path, std::string_view orig
 // Its scope is only adding flights, and it can be revoked from My devices.
 std::string LinkPath();
 
+// A file of the sync module in the same private folder; empty when there is none.
+std::string PrivatePath(const char* name);
+
 // Server address chosen by the pilot, kept next to the link; the default when none.
 std::string LoadServer();
 bool SaveServer(const std::string& address);

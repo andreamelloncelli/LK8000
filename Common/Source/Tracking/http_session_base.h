@@ -11,6 +11,7 @@
 #ifndef _TRACKING_HTTP_SESSION_BASE_H_
 #define _TRACKING_HTTP_SESSION_BASE_H_
 
+#include <atomic>
 #include <cctype>
 #include <cstdint>
 #include <initializer_list>
@@ -18,6 +19,7 @@
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 #include <optional>
 
 
@@ -62,6 +64,26 @@ class http_session_base {
 
   bool strict() const {
     return strict_mode;
+  }
+
+  // Strict mode only, for the Soar Studio sync: extra request headers (never logged), the total time
+  // allowed (uploads need more than the default 15 s), a flag that stops the transfer at once (a job
+  // asked to end), and the answer's status code and Retry-After. Only the libcurl transport uses
+  // them; the others leave the status at 0, which callers treat as no answer.
+  void set_headers(std::vector<std::string> headers) {
+    extra_headers = std::move(headers);
+  }
+  void set_timeout(long seconds) {
+    timeout_s = seconds;
+  }
+  void set_abort_flag(const std::atomic<bool>* flag) {
+    abort_flag = flag;
+  }
+  long status() const {
+    return last_status;
+  }
+  long retry_after() const {
+    return last_retry_after;
   }
 
   // Why the last request returned an empty answer; empty after a request that got one.
@@ -166,6 +188,11 @@ protected:
  protected:
   mutable std::string last_failure;
   mutable std::string last_trace;
+  std::vector<std::string> extra_headers;
+  long timeout_s = 0;  // 0: the default
+  const std::atomic<bool>* abort_flag = nullptr;
+  mutable long last_status = 0;
+  mutable long last_retry_after = 0;
 
  private:
   bool strict_mode = false;

@@ -276,6 +276,7 @@ int dlgTracking::DoModal() {
       callback_entry("OnSoarServer", soarsync_panel::OnServerClicked),
       callback_entry("OnSoarConnect", soarsync_panel::OnConnectClicked),
       callback_entry("OnSoarOpen", soarsync_panel::OnOpenClicked),
+      callback_entry("OnSoarSend", soarsync_panel::OnSendClicked),
       callback_entry("OnSoarPaintQr", soarsync_panel::OnPaintQr),
 #endif
       EndCallbackEntry()

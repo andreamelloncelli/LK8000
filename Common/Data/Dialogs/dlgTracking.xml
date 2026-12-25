@@ -79,6 +79,8 @@
         <WndButton Name="cmdServer" Caption="_@M2528_" X="2" Y="112" Width="77" Height="30" Font="2" OnClickNotify="OnSoarServer" />
         <WndButton Name="cmdConnect" Caption="_@M2529_" X="81" Y="112" Width="77" Height="30" Font="2" OnClickNotify="OnSoarConnect" />
         <WndButton Name="cmdOpen" Caption="_@M2531_" X="160" Y="112" Width="-2" Height="30" Font="2" OnClickNotify="OnSoarOpen" />
+        <!-- same place as Open: Open is for pairing, Send only once connected -->
+        <WndButton Name="cmdSend" Caption="_@M2544_" X="160" Y="112" Width="-2" Height="30" Font="2" OnClickNotify="OnSoarSend" />
         <WndFrame Name="frmStatus" X="2" Y="144" Width="-2" Height="54" Font="2" />
         <WndProperty Name="prpCode" Caption="_@M2541_" X="2" Y="200" Width="-2" Height="28" Font="1" CaptionWidth="60" ReadOnly="1" />
         <WndOwnerDrawFrame Name="frmQr" X="2" Y="230" Width="-2" Height="-2" Font="2" OnPaint="OnSoarPaintQr" />

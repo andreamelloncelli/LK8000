@@ -153,6 +153,10 @@ int trace_text(CURL*, curl_infotype type, char* data, size_t size, void* userp) 
   return 0;
 }
 
+int abort_when_asked(void* flag, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+  return static_cast<const std::atomic<bool>*>(flag)->load() ? 1 : 0;
+}
+
 double info_ms(CURL* curl, CURLINFO what) {
   curl_off_t us = 0;
   curl_easy_getinfo(curl, what, &us);
@@ -202,6 +206,8 @@ bool http_session::ssl_available_impl() {
 std::string http_session::request_impl(const std::string& url, const optional_string& post_data, const optional_string& content_type) const {
   static constexpr char protocols[] = "http,https";
   static constexpr char strict_protocols[] = "https";
+  last_status = 0;
+  last_retry_after = 0;
   try {
     curl.setopt(CURLOPT_URL, url.c_str());
     curl.setopt(CURLOPT_IPRESOLVE, CURL_IPRESOLVE_WHATEVER);
@@ -218,6 +224,17 @@ std::string http_session::request_impl(const std::string& url, const optional_st
         }
     } else {
         curl.setopt(CURLOPT_HTTPGET, 1L);
+    }
+    if (strict()) {
+      for (const auto& h : extra_headers) {
+        if (h.find_first_of("\r\n") != std::string::npos) {
+          curl_slist_free_all(headers);
+          throw std::runtime_error("bad header");  // never a second header smuggled in
+        }
+        headers = curl_slist_append(headers, h.c_str());
+      }
+      // curl would add "Expect: 100-continue" to a large body and wait for the server
+      headers = curl_slist_append(headers, "Expect:");
     }
     curl.setopt(CURLOPT_HTTPHEADER, headers);
     
@@ -254,6 +271,8 @@ std::string http_session::request_impl(const std::string& url, const optional_st
 #ifdef KOBO
       const char* ca_file = kobo_ca_file();
       if (!ca_file) {
+        curl.setopt(CURLOPT_HTTPHEADER, nullptr);  // the handle is reused: no pointer to freed memory
+        curl_slist_free_all(headers);  // it may hold a bearer token
         throw std::runtime_error("no certificate store");  // fails closed, never unverified
       }
       curl.setopt(CURLOPT_CAINFO, ca_file);
@@ -274,14 +293,33 @@ std::string http_session::request_impl(const std::string& url, const optional_st
 
     // Set timeout to prevent indefinite hangs during shutdown
     // 30 seconds total timeout; 15 in strict mode, so jobs end quickly at shutdown
-    curl.setopt(CURLOPT_TIMEOUT, strict() ? 15L : 30L);
+    curl.setopt(CURLOPT_TIMEOUT, strict() ? (timeout_s > 0 ? timeout_s : 15L) : 30L);
+    if (strict() && abort_flag) {
+      curl.setopt(CURLOPT_NOPROGRESS, 0L);
+      curl.setopt(CURLOPT_XFERINFOFUNCTION, abort_when_asked);
+      curl.setopt(CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(abort_flag));
+    }
+    if (strict()) {
+      // an upload that stays under about 1 KB/s for 30 s is given up (docs/specs/flight-sync.md, rule 7);
+      // set on every request, as the handle is reused: 0 turns it off for the short ones
+      const bool upload = timeout_s > 15;
+      curl.setopt(CURLOPT_LOW_SPEED_LIMIT, upload ? 1000L : 0L);
+      curl.setopt(CURLOPT_LOW_SPEED_TIME, upload ? 30L : 0L);
+    }
     curl.setopt(CURLOPT_CONNECTTIMEOUT, 10L);  // 10 seconds connection timeout
 
     CURLcode res = curl.perform();
 
     if (strict()) {
+      curl_easy_getinfo(curl.get(), CURLINFO_RESPONSE_CODE, &last_status);
+      curl_off_t retry = 0;
+      curl_easy_getinfo(curl.get(), CURLINFO_RETRY_AFTER, &retry);
+      last_retry_after = static_cast<long>(retry);
       last_trace += request_summary(curl.get(), res, errbuf);
       // the handle is reused: drop pointers to this frame
+      curl.setopt(CURLOPT_NOPROGRESS, 1L);
+      curl.setopt(CURLOPT_XFERINFOFUNCTION, nullptr);
+      curl.setopt(CURLOPT_XFERINFODATA, nullptr);
       curl.setopt(CURLOPT_VERBOSE, 0L);
       curl.setopt(CURLOPT_DEBUGFUNCTION, nullptr);
       curl.setopt(CURLOPT_DEBUGDATA, nullptr);

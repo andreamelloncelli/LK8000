@@ -53,7 +53,7 @@ const TCHAR *LKGetText(const TCHAR *TextIn);
  * array used to store all localized string with "_@Mxxx_" token
  * decalred extern to allow compil time index check by MsgToken function
  */
-using LKLanguages_t = std::array<TCHAR*, 2544>;  // keep one past the highest _@M token
+using LKLanguages_t = std::array<TCHAR*, 2545>;  // keep one past the highest _@M token
 extern LKLanguages_t LKMessages;
 
 /**

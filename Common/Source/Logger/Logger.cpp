@@ -22,6 +22,9 @@
 #include <deque>
 #include "Baro.h"
 #include "LocalPath.h"
+#ifndef UNICODE
+#include "SoarSync/FlightSync.h"
+#endif
 #ifdef ANDROID
   #include "Android/AndroidFileUtils.h"
 #endif
@@ -510,6 +513,10 @@ static void internal_StartLogger() {
 static void internal_StopLogger() {
   igc_writer_ptr = nullptr;
   LoggerBuffer.clear();
+#ifndef UNICODE
+  // the file is closed and signed now; sending waits a little for the landing to settle
+  soarsync::RequestSyncAfterLanding(static_cast<int64_t>(time(nullptr)) + 75);
+#endif
 }
 
 void LogPoint(const NMEA_INFO& info, const char* event) {

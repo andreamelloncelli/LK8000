@@ -1297,6 +1297,7 @@ DLGS	:=\
 
 TRACKING := \
 	$(SRC)/SoarSync/FlightIndex.cpp \
+	$(SRC)/SoarSync/FlightSync.cpp \
 	$(SRC)/SoarSync/DevicePairing.cpp \
 	$(SRC)/SoarSync/PairingSession.cpp \
 	$(SRC)/SoarSync/Jobs.cpp \

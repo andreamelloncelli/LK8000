@@ -2670,5 +2670,6 @@
     "_@M002540_": "Unexpected answer from the server",
     "_@M002541_": "Code",
     "_@M002543_": "Disconnect this device from Soar Studio?",
+    "_@M002544_": "Send flights",
     "_@M002542_": "Links this device to your Soar Studio account with a one-time code. It does not send your position in flight."
 }

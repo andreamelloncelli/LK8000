@@ -23,6 +23,9 @@ class http_session : public http_session_base<http_session> {
   http_session();
   ~http_session();
 
+  // For logs; this transport has no TLS, so strict requests never reach the network.
+  static std::string transport_info() { return "plain sockets, no TLS"; }
+
  private:
   static bool ssl_available_impl();
 

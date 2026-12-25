@@ -44,8 +44,8 @@ std::string SessionLogFolder() {
 }
 
 bool IsSessionLogName(std::string_view name) {
-  // pairing-20261225-093500.log, revoke-20261225-093500-2.log
-  for (std::string_view kind : {"pairing-", "revoke-"}) {
+  // pairing-20261225-093500.log, revoke-20261225-093500-2.log, sync-20261225-093500.log
+  for (std::string_view kind : {"pairing-", "revoke-", "sync-"}) {
     if (name.substr(0, kind.size()) != kind || name.size() < kind.size() + 19) {
       continue;
     }

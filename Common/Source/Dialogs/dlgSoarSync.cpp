@@ -23,6 +23,7 @@
 #include "LKLanguage.h"
 #include "LKObjects.h"
 #include "SoarSync/DevicePairing.h"
+#include "SoarSync/FlightSync.h"
 #include "SoarSync/Jobs.h"
 #include "SoarSync/PairingSession.h"
 #include "SoarSync/QrMatrix.h"
@@ -144,7 +145,14 @@ std::string StatusText(const PairingSession::View& view) {
   if (view.contacting) {
     return to_utf8(MsgToken<2533>());
   }
-  return stored ? to_utf8(MsgToken<2535>()) + " " + stored->account_name : to_utf8(MsgToken<2532>());
+  if (!stored) {
+    return to_utf8(MsgToken<2532>());
+  }
+  std::string text = to_utf8(MsgToken<2535>()) + " " + stored->account_name;
+  if (const std::string flights = soarsync::SyncStatus(); !flights.empty()) {
+    text += "\n" + flights;
+  }
+  return text;
 }
 
 void Update(WndForm* form) {
@@ -163,6 +171,11 @@ void Update(WndForm* form) {
   if (connected != shown_connected) {
     shown_connected = connected;
     SetCaption(form, _T("cmdConnect"), connected ? MsgToken<2530>() : MsgToken<2529>());
+  }
+
+  if (auto* send = form->FindByName(_T("cmdSend"))) {
+    send->SetVisible(connected);
+    send->Enable(!soarsync::SyncRunning());
   }
 
   if (auto* open = form->FindByName(_T("cmdOpen"))) {
@@ -229,6 +242,7 @@ void OnConnectClicked(WndButton* button) {
   const std::string path = link_path;
 
   if (stored) {
+    soarsync::ForgetSyncState();  // first: a running sync must not write the link back
     ForgetLink(path);
     RevokeInBackground(*stored);
     stored.reset();
@@ -249,6 +263,7 @@ void OnConnectClicked(WndButton* button) {
     session->Cancel();  // the job list joins it once it has ended
   }
   // A link to another server is replaced: only one account and server at a time.
+  soarsync::ForgetSyncState();  // a new link starts with nothing sent; first, so no sync writes the old link back
   if (auto old = LoadLink(path)) {
     ForgetLink(path);
     RevokeInBackground(*old);
@@ -282,6 +297,15 @@ void OnOpenClicked(WndButton*) {
 #endif
 }
 
+// Sends every flight in the logger folder that the server lacks, older ones too.
+void OnSendClicked(WndButton* button) {
+  if (!stored || soarsync::SyncRunning()) {
+    return;
+  }
+  soarsync::RequestSync(static_cast<int64_t>(time(nullptr)), true);
+  Update(button->GetParentWndForm());
+}
+
 void Open(WndForm* form) {
   server_address = LoadServer();
   link_path = LinkPath();
@@ -309,6 +333,7 @@ bool Linked(std::string& origin, std::string& account) {
 void Disconnect() {
   const std::string path = LinkPath();
   if (auto link = LoadLink(path)) {
+    soarsync::ForgetSyncState();  // first: a running sync must not write the link back
     ForgetLink(path);
     RevokeInBackground(*link);
   }

@@ -36,6 +36,7 @@ void Disconnect();
 void OnServerClicked(WndButton* button);
 void OnConnectClicked(WndButton* button);
 void OnOpenClicked(WndButton* button);
+void OnSendClicked(WndButton* button);
 void OnPaintQr(WndOwnerDrawFrame* sender, LKSurface& surface);
 
 }  // namespace soarsync_panel

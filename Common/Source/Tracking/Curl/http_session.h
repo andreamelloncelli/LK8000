@@ -11,6 +11,9 @@
 #ifndef _TRACKING_CURL_HTTP_SESSION_H_
 #define _TRACKING_CURL_HTTP_SESSION_H_
 
+#include <atomic>
+#include <string>
+#include <vector>
 #include "../http_session_base.h"
 #include "curl_ptr.h"
 
