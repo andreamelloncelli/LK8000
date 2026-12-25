@@ -7,12 +7,16 @@
 // Soar Studio sync: pairing worker, see PairingSession.h.
 
 #include "PairingSession.h"
+#include <array>
+#include <nlohmann/json.hpp>
+#include "SessionLog.h"
 #include "Tracking/http_session.h"
+#include "../../Header/Defines.h"
 
 namespace soarsync {
 
 std::string PostForm(const std::optional<Transport>& transport, const std::string& url, const std::string& body,
-                     std::string* failure) {
+                     std::string* failure, std::string* trace) {
   if (transport) {
     return (*transport)(url, body);
   }
@@ -22,18 +26,98 @@ std::string PostForm(const std::optional<Transport>& transport, const std::strin
   if (failure) {
     *failure = http.failure();
   }
+  if (trace) {
+    *trace = http.trace();
+  }
   return answer;
 }
 
+namespace {
+
+// Only these OAuth error values are written; anything else from the server is "other".
+std::string OutcomeOf(const std::string& answer) {
+  static constexpr std::array known = {"authorization_pending", "slow_down", "access_denied", "expired_token",
+                                       "invalid_grant", "invalid_client", "invalid_request",
+                                       "unsupported_grant_type", "too_many_devices", "rate_limited"};
+  auto json = nlohmann::json::parse(answer, nullptr, false);
+  if (!json.is_object()) {
+    return "not JSON";
+  }
+  auto error = json.find("error");
+  if (error == json.end() || !error->is_string()) {
+    return "ok";
+  }
+  const std::string value = error->get<std::string>();
+  for (const char* k : known) {
+    if (value == k) {
+      return "error " + value;
+    }
+  }
+  return "error other";
+}
+
+const char* StateName(DevicePairing::State state) {
+  switch (state) {
+    case DevicePairing::State::Idle: return "idle";
+    case DevicePairing::State::WaitingForPilot: return "waiting for pilot";
+    case DevicePairing::State::Connected: return "connected";
+    case DevicePairing::State::Denied: return "refused";
+    case DevicePairing::State::Expired: return "expired";
+    case DevicePairing::State::Failed: return "failed";
+  }
+  return "?";
+}
+
+void LogHeader(SessionLog& log, const std::string& origin, bool real_transport) {
+  log.Line("LK8000 " LKVERSION "." LKRELEASE ", server " + origin);
+  if (real_transport) {
+    log.Line("transport: " + http_session::transport_info());
+    log.Line("TLS: strict (https only, certificate and host name verified, no redirects)");
+  } else {
+    log.Line("transport: test");
+  }
+}
+
+}  // namespace
+
+void LogRequest(SessionLog& log, std::string_view path, const std::string& answer, const std::string& failure,
+                const std::string& trace, std::string& last, int& repeats) {
+  const std::string outcome = !answer.empty() ? OutcomeOf(answer)
+                              : failure.empty() ? std::string("empty answer")
+                                                : "failed: " + failure;
+  const std::string key = std::string(path) + " " + outcome;
+  if (key == last && !answer.empty()) {
+    ++repeats;
+    return;
+  }
+  if (repeats > 0) {
+    log.Line("  same answer " + std::to_string(repeats) + " more times");
+    repeats = 0;
+  }
+  const bool first = last.empty();
+  last = key;
+  log.Line("POST " + std::string(path) + " -> " + outcome + " (" + std::to_string(answer.size()) + " bytes)");
+  if (!trace.empty() && (first || answer.empty())) {
+    size_t from = 0;
+    while (from < trace.size()) {
+      const size_t end = trace.find('\n', from);
+      log.Line("  " + trace.substr(from, end == std::string::npos ? std::string::npos : end - from));
+      from = (end == std::string::npos) ? trace.size() : end + 1;
+    }
+  }
+}
+
 PairingSession::PairingSession(std::string origin, std::string device_name, Save save, Forget forget,
-                               std::optional<Transport> transport)
+                               std::optional<Transport> transport, std::string log_folder)
     : Job("SoarSyncPairing"),
       origin(std::move(origin)),
       device_name(std::move(device_name)),
       save(std::move(save)),
       forget(std::move(forget)),
       transport(std::move(transport)),
-      pairing(this->origin) {}
+      pairing(this->origin) {
+  this->log_folder = !log_folder.empty() ? std::move(log_folder) : (this->transport ? std::string() : SessionLogFolder());
+}
 
 PairingSession::~PairingSession() {
   Cancel();
@@ -76,7 +160,12 @@ bool PairingSession::WaitUntil(Clock::time_point when) {
 }
 
 std::string PairingSession::Post(std::string_view path, const std::string& body) {
-  return PostForm(transport, origin + std::string(path), body, &last_failure);
+  std::string trace;
+  std::string answer = PostForm(transport, origin + std::string(path), body, &last_failure, &trace);
+  if (log) {
+    LogRequest(*log, path, answer, last_failure, trace, last_outcome, repeats);
+  }
+  return answer;
 }
 
 void PairingSession::GiveBack() {
@@ -85,6 +174,19 @@ void PairingSession::GiveBack() {
 }
 
 void PairingSession::Work() {
+  SessionLog session_log(log_folder, "pairing");
+  log = &session_log;
+  LogHeader(session_log, origin, !transport);
+  Steps();
+  if (repeats > 0) {
+    session_log.Line("  same answer " + std::to_string(repeats) + " more times");
+  }
+  session_log.Line(std::string("end: ") + StateName(pairing.state()) +
+                   (pairing.reason().empty() ? "" : ", reason " + pairing.reason()) + (Stopped() ? ", cancelled" : ""));
+  log = nullptr;
+}
+
+void PairingSession::Steps() {
   Publish(true);
   pairing.OnAuthorizeAnswer(Post(kAuthorizePath, AuthorizeBody(device_name)), Clock::now());
   Publish();
@@ -119,8 +221,22 @@ void PairingSession::Work() {
   Publish();
 }
 
+RevokeJob::RevokeJob(std::string origin, std::string refresh_token, std::optional<Transport> transport,
+                     std::string log_folder)
+    : Job("SoarSyncRevoke"),
+      origin(std::move(origin)),
+      token(std::move(refresh_token)),
+      transport(std::move(transport)),
+      log_folder(!log_folder.empty() ? std::move(log_folder) : (this->transport ? std::string() : SessionLogFolder())) {}
+
 void RevokeJob::Work() {
-  PostForm(transport, origin + std::string(kRevokePath), "token=" + FormEncode(token));
+  SessionLog log(log_folder, "revoke");
+  LogHeader(log, origin, !transport);
+  std::string failure, trace, last;
+  int repeats = 0;
+  const std::string answer = PostForm(transport, origin + std::string(kRevokePath), "token=" + FormEncode(token),
+                                      &failure, &trace);
+  LogRequest(log, kRevokePath, answer, failure, trace, last, repeats);
   token.clear();
 }
 
@@ -129,6 +245,9 @@ void RevokeJob::Work() {
 #ifndef DOCTEST_CONFIG_DISABLE
 #include <doctest/doctest.h>
 #include <cstdlib>
+#include <iterator>
+#include <unistd.h>
+#include "utils/filesystem.h"
 #include <fstream>
 #include <thread>
 #include <atomic>
@@ -284,6 +403,41 @@ TEST_CASE("SoarSync pairing session") {
   }
 }
 
+TEST_CASE("SoarSync session log keeps no secrets") {
+  char tmpl[] = "/tmp/soarsync-pairlog-XXXXXX";
+  const std::string folder = mkdtemp(tmpl);
+  std::atomic<int> polls{0};
+  Transport fake = [&](const std::string& url, const std::string&) -> std::string {
+    if (IsUrl(url, kAuthorizePath)) {
+      return AuthorizeAnswer(1);
+    }
+    return ++polls < 4 ? R"({"error":"authorization_pending","error_description":"free text BCDF-GHJK"})"
+                       : R"({"access_token":"sst_a_secretA","refresh_token":"sst_r_secretR","account_name":"pilot-01"})";
+  };
+  auto session = std::make_shared<PairingSession>(kServer, "Kobo", [](const std::string&, const Tokens&) { return true; },
+                                                  [](const Tokens&) {}, fake, folder);
+  Adopt(session);
+  for (int i = 0; i < 100 && !session->Finished(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));  // three polls one second apart
+  }
+  CHECK(session->Finished());
+  ReapFinished();
+  std::string text;
+  for (lk::filesystem::directory_iterator it((folder + "/*.log").c_str()); it; ++it) {
+    std::ifstream in(folder + "/" + it.getName());
+    text.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  INFO(text);
+  CHECK(text.find("POST /api/v1/device/authorize -> ok") != std::string::npos);
+  CHECK(text.find("error authorization_pending") != std::string::npos);
+  CHECK(text.find("same answer 2 more times") != std::string::npos);
+  CHECK(text.find("end: connected") != std::string::npos);
+  CHECK(text.find("sst_") == std::string::npos);
+  CHECK(text.find("BCDF-GHJK") == std::string::npos);
+  CHECK(text.find("free text") == std::string::npos);
+  CHECK(text.find("device_code") == std::string::npos);
+}
+
 // Runs only with SOARSYNC_E2E=<https origin of a running Soar Studio>: real strict
 // transport, real server. The user code goes to SOARSYNC_E2E_CODE_FILE so a script can
 // approve it on the website side; then the refresh token is given back with RevokeJob.
@@ -297,7 +451,9 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
     refresh = tokens.refresh_token;
     return !refresh.empty();
   };
-  auto session = std::make_shared<PairingSession>(origin, "LK8000 e2e", save, [](const Tokens&) {});
+  char tmpl[] = "/tmp/soarsync-e2e-XXXXXX";
+  const std::string log_folder = mkdtemp(tmpl);  // the home folder is not set up in test runs
+  auto session = std::make_shared<PairingSession>(origin, "LK8000 e2e", save, [](const Tokens&) {}, std::nullopt, log_folder);
   Adopt(session);
   const auto wait = [&](auto done, int seconds) {
     for (int i = 0; i < seconds * 10 && !done(); ++i) {
@@ -318,10 +474,19 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
   CHECK_FALSE(session->Snapshot().account_name.empty());
   CHECK(refresh.rfind("sst_r_", 0) == 0);
   MESSAGE("connected to account: " << session->Snapshot().account_name);
-  auto revoke = std::make_shared<RevokeJob>(origin, refresh);
+  auto revoke = std::make_shared<RevokeJob>(origin, refresh, std::nullopt, log_folder);
   Adopt(revoke);
   CHECK(wait([&]() { return revoke->Finished(); }, 20));
   ReapFinished();
+  std::string text;
+  for (lk::filesystem::directory_iterator it((log_folder + "/*.log").c_str()); it; ++it) {
+    std::ifstream in(log_folder + "/" + it.getName());
+    text += std::string("== ") + it.getName() + "\n";
+    text.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  }
+  MESSAGE("session logs:\n" << text);
+  CHECK(text.find("sst_") == std::string::npos);
+  CHECK(text.find(view.user_code) == std::string::npos);
 }
 
 #endif  // DOCTEST_CONFIG_DISABLE

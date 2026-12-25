@@ -26,9 +26,17 @@ namespace soarsync {
 using Transport = std::function<std::string(const std::string& url, const std::string& body)>;
 
 // Strict http_session unless a test transport is given.
-// An empty answer means the request failed; `failure`, when given, gets the reason.
+// An empty answer means the request failed; `failure`, when given, gets the reason, and
+// `trace` the transport's connection details (never secrets).
 std::string PostForm(const std::optional<Transport>& transport, const std::string& url, const std::string& body,
-                     std::string* failure = nullptr);
+                     std::string* failure = nullptr, std::string* trace = nullptr);
+
+class SessionLog;
+
+// Writes one request of a session to its log: path and outcome, never the body.
+// `last` and `repeats` fold identical polls into one line.
+void LogRequest(SessionLog& log, std::string_view path, const std::string& answer, const std::string& failure,
+                const std::string& trace, std::string& last, int& repeats);
 
 class PairingSession final : public Job {
  public:
@@ -47,8 +55,9 @@ class PairingSession final : public Job {
     std::string failure;  // transport error behind a "network" failure, shown to help diagnose
   };
 
+  // Logs go to `log_folder`; by default the session log folder, or none with a test transport.
   PairingSession(std::string origin, std::string device_name, Save save, Forget forget,
-                 std::optional<Transport> transport = std::nullopt);
+                 std::optional<Transport> transport = std::nullopt, std::string log_folder = {});
   ~PairingSession() override;
 
   void Cancel() override;
@@ -65,6 +74,12 @@ class PairingSession final : public Job {
   bool WaitUntil(Clock::time_point when);
   bool Stopped() const;
   void GiveBack();
+  void Steps();
+
+  std::string log_folder;
+  SessionLog* log = nullptr;  // during Work only
+  std::string last_outcome;
+  int repeats = 0;
 
   const std::string origin;
   const std::string device_name;
@@ -83,8 +98,8 @@ class PairingSession final : public Job {
 // Gives a refresh token back to its server; one request, then ends.
 class RevokeJob final : public Job {
  public:
-  RevokeJob(std::string origin, std::string refresh_token, std::optional<Transport> transport = std::nullopt)
-      : Job("SoarSyncRevoke"), origin(std::move(origin)), token(std::move(refresh_token)), transport(std::move(transport)) {}
+  RevokeJob(std::string origin, std::string refresh_token, std::optional<Transport> transport = std::nullopt,
+            std::string log_folder = {});
   ~RevokeJob() override { Join(); }
 
  protected:
@@ -94,6 +109,7 @@ class RevokeJob final : public Job {
   const std::string origin;
   std::string token;
   const std::optional<Transport> transport;
+  const std::string log_folder;
 };
 
 }  // namespace soarsync

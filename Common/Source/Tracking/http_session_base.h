@@ -69,6 +69,12 @@ class http_session_base {
     return last_failure;
   }
 
+  // Strict mode only: connection, TLS and timing details of the last request, without
+  // headers, bodies or URLs' query strings; empty where the transport gives none.
+  const std::string& trace() const {
+    return last_trace;
+  }
+
   std::string get(const std::string& url) const {
     return request(url);
   }
@@ -96,6 +102,7 @@ class http_session_base {
       return {};
     }
     last_failure.clear();
+    last_trace.clear();
     return derived().request_impl(url, data, content_type);
   }
 
@@ -122,6 +129,7 @@ class http_session_base {
       return {};
     }
     last_failure.clear();
+    last_trace.clear();
     return derived().request_impl(url, {}, {});
   }
 
@@ -157,6 +165,7 @@ protected:
 
  protected:
   mutable std::string last_failure;
+  mutable std::string last_trace;
 
  private:
   bool strict_mode = false;

@@ -24,6 +24,9 @@ class http_session : public http_session_base<http_session> {
   http_session();
   ~http_session();
 
+  // libcurl and TLS library versions and where certificates come from, for logs.
+  static std::string transport_info();
+
  private:
   static bool ssl_available_impl();
 

@@ -10,6 +10,7 @@
  */
 #include "http_session.h"
 #include <mutex>
+#include <cstring>
 #include <stdexcept>
 #include <format>
 #include "../../../Header/Defines.h"
@@ -55,25 +56,35 @@ size_t data_write_to_string(void* buf, size_t size, size_t nmemb, void* userp) {
 // hash that the OpenSSL bundled with the app does not look up: read them all
 // once into a single bundle. Since Android 14 the up-to-date store is the
 // Conscrypt module's; the old folder is read too, for older versions.
-const std::string& android_ca_bundle() {
-  static const std::string bundle = []() {
-    std::string pem;
+struct CaBundle {
+  std::string pem;
+  std::string summary;  // for the connection log: where the authorities came from
+};
+
+const CaBundle& android_ca_bundle() {
+  static const CaBundle bundle = []() {
+    CaBundle out;
     for (const std::string folder : {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"}) {
       DIR* dir = opendir(folder.c_str());
       if (!dir) {
+        out.summary += folder + ": not readable; ";
         continue;
       }
+      int files = 0;
       while (dirent* entry = readdir(dir)) {
         if (entry->d_name[0] == '.') {
           continue;
         }
         std::ifstream in(folder + "/" + entry->d_name, std::ios::binary);
-        pem.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-        pem += '\n';
+        out.pem.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        out.pem += '\n';
+        ++files;
       }
       closedir(dir);
+      out.summary += folder + ": " + std::to_string(files) + " files; ";
     }
-    return pem;
+    out.summary += std::to_string(out.pem.size()) + " bytes";
+    return out;
   }();
   return bundle;
 }
@@ -109,12 +120,79 @@ size_t data_write_to_string_capped(void* buf, size_t size, size_t nmemb, void* u
   return bytes;
 }
 
+// Strict-mode trace: only curl's informational lines that start with one of these, so no
+// header, body, cookie, proxy credential or full URL can reach the connection log.
+constexpr const char* trace_prefixes[] = {
+    "Trying", "Connected to", "connect to", "Failed to connect", "Could not resolve", "Host ",
+    "ALPN", "SSL", "TLS", "successfully set certificate", "CAfile", "CApath", "Server certificate",
+    "subject:", "issuer:", "start date", "expire date", "subjectAltName", "common name", "Operation timed out",
+    "Connection timed out", "Recv failure", "Send failure", "OpenSSL", "schannel", "mbedTLS", "BoringSSL", "Closing",
+};
+constexpr size_t max_trace = 8 * 1024;
+
+int trace_text(CURL*, curl_infotype type, char* data, size_t size, void* userp) {
+  if (type != CURLINFO_TEXT) {
+    return 0;  // never headers, bodies or raw TLS bytes
+  }
+  auto& trace = *static_cast<std::string*>(userp);
+  std::string_view line(data, size);
+  while (!line.empty() && (line.front() == ' ' || line.front() == '*')) {
+    line.remove_prefix(1);
+  }
+  while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+    line.remove_suffix(1);
+  }
+  for (const char* prefix : trace_prefixes) {
+    if (line.substr(0, std::strlen(prefix)) == prefix) {
+      if (trace.size() + line.size() + 1 <= max_trace) {
+        trace.append(line).append("\n");
+      }
+      break;
+    }
+  }
+  return 0;
+}
+
+double info_ms(CURL* curl, CURLINFO what) {
+  curl_off_t us = 0;
+  curl_easy_getinfo(curl, what, &us);
+  return static_cast<double>(us) / 1000.0;
+}
+
+// One line after a strict request: what failed where, and how long each phase took.
+std::string request_summary(CURL* curl, CURLcode res, const char* errbuf) {
+  long http = 0, verify = 0, os_errno = 0;
+  char* ip = nullptr;
+  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
+  curl_easy_getinfo(curl, CURLINFO_SSL_VERIFYRESULT, &verify);
+  curl_easy_getinfo(curl, CURLINFO_OS_ERRNO, &os_errno);
+  curl_easy_getinfo(curl, CURLINFO_PRIMARY_IP, &ip);
+  return std::format("result: curl {} ({}{}{}) http {} verify {} errno {} ip {} dns {:.0f} ms connect {:.0f} ms tls {:.0f} ms total {:.0f} ms\n",
+                     static_cast<int>(res), curl_easy_strerror(res), errbuf[0] ? ": " : "", errbuf, http, verify,
+                     os_errno, ip ? ip : "-", info_ms(curl, CURLINFO_NAMELOOKUP_TIME_T),
+                     info_ms(curl, CURLINFO_CONNECT_TIME_T), info_ms(curl, CURLINFO_APPCONNECT_TIME_T),
+                     info_ms(curl, CURLINFO_TOTAL_TIME_T));
+}
+
 bool curl_version_ssl() {
   curl_version_info_data *data = curl_version_info(CURLVERSION_NOW);
   return data->features & CURL_VERSION_SSL;
 }
 
 } // namespace
+
+std::string http_session::transport_info() {
+  const curl_version_info_data* v = curl_version_info(CURLVERSION_NOW);
+  std::string info = std::string("libcurl ") + v->version + ", " + (v->ssl_version ? v->ssl_version : "no TLS");
+#ifdef ANDROID
+  info += ", CA: " + android_ca_bundle().summary;
+#elif defined(KOBO)
+  info += std::string(", CA: ") + (kobo_ca_file() ? kobo_ca_file() : "none found");
+#else
+  info += ", CA: libcurl default";
+#endif
+  return info;
+}
 
 bool http_session::ssl_available_impl() {
   static bool ssl = curl_version_ssl(); // thread safe since C++11
@@ -169,7 +247,7 @@ std::string http_session::request_impl(const std::string& url, const optional_st
       // no SIGALRM for DNS timeouts: several threads use curl, and Kobo's has no threaded resolver
       curl.setopt(CURLOPT_NOSIGNAL, 1L);
 #ifdef ANDROID
-      const std::string& bundle = android_ca_bundle();
+      const std::string& bundle = android_ca_bundle().pem;
       curl_blob blob = {const_cast<char*>(bundle.data()), bundle.size(), CURL_BLOB_COPY};
       curl.setopt(CURLOPT_CAINFO_BLOB, &blob);
 #endif
@@ -180,6 +258,14 @@ std::string http_session::request_impl(const std::string& url, const optional_st
       }
       curl.setopt(CURLOPT_CAINFO, ca_file);
 #endif
+    }
+
+    char errbuf[CURL_ERROR_SIZE] = "";
+    if (strict()) {
+      curl.setopt(CURLOPT_ERRORBUFFER, errbuf);
+      curl.setopt(CURLOPT_DEBUGFUNCTION, trace_text);
+      curl.setopt(CURLOPT_DEBUGDATA, &last_trace);
+      curl.setopt(CURLOPT_VERBOSE, 1L);  // goes only to trace_text, which keeps the allowlisted lines
     }
 
     std::string response;
@@ -193,13 +279,22 @@ std::string http_session::request_impl(const std::string& url, const optional_st
 
     CURLcode res = curl.perform();
 
+    if (strict()) {
+      last_trace += request_summary(curl.get(), res, errbuf);
+      // the handle is reused: drop pointers to this frame
+      curl.setopt(CURLOPT_VERBOSE, 0L);
+      curl.setopt(CURLOPT_DEBUGFUNCTION, nullptr);
+      curl.setopt(CURLOPT_DEBUGDATA, nullptr);
+      curl.setopt(CURLOPT_ERRORBUFFER, nullptr);
+    }
+
     if (headers) {
       curl.setopt(CURLOPT_HTTPHEADER, nullptr);
       curl_slist_free_all(headers);
     }
 
     if (res != CURLE_OK) {
-      throw std::runtime_error(curl_easy_strerror(res));
+      throw std::runtime_error(errbuf[0] ? errbuf : curl_easy_strerror(res));
     }
 
     return response;

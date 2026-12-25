@@ -839,6 +839,7 @@ add_library( LK8000 SHARED
     Common/Source/SoarSync/PairingSession.cpp
     Common/Source/SoarSync/Jobs.cpp
     Common/Source/SoarSync/TokenStore.cpp
+    Common/Source/SoarSync/SessionLog.cpp
     Common/Source/SoarSync/QrMatrix.cpp
     Common/Source/SoarSync/QrCodeGen.cpp
     Common/Source/Tracking/TrackingSettings.cpp

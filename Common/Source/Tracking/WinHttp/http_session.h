@@ -21,6 +21,8 @@ class http_session : public http_session_base<http_session> {
   using optional_string = base::optional_string;
 
  public:
+  static std::string transport_info() { return "WinHTTP"; }
+
   http_session() = default;
 
  private:
