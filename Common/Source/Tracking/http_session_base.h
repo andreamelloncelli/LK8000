@@ -64,6 +64,11 @@ class http_session_base {
     return strict_mode;
   }
 
+  // Why the last request returned an empty answer; empty after a request that got one.
+  const std::string& failure() const {
+    return last_failure;
+  }
+
   std::string get(const std::string& url) const {
     return request(url);
   }
@@ -87,8 +92,10 @@ class http_session_base {
   std::string post(const std::string& url, const std::string& data,
                    const optional_string& content_type = {}) const {
     if (!allowed(url)) {
+      last_failure = "refused: needs https and TLS support";
       return {};
     }
+    last_failure.clear();
     return derived().request_impl(url, data, content_type);
   }
 
@@ -111,8 +118,10 @@ class http_session_base {
 
   std::string request(const std::string& url) const {
     if (!allowed(url)) {
+      last_failure = "refused: needs https and TLS support";
       return {};
     }
+    last_failure.clear();
     return derived().request_impl(url, {}, {});
   }
 
@@ -145,6 +154,9 @@ protected:
 
     return out;
   }
+
+ protected:
+  mutable std::string last_failure;
 
  private:
   bool strict_mode = false;

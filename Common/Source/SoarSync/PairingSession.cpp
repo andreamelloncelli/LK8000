@@ -11,13 +11,18 @@
 
 namespace soarsync {
 
-std::string PostForm(const std::optional<Transport>& transport, const std::string& url, const std::string& body) {
+std::string PostForm(const std::optional<Transport>& transport, const std::string& url, const std::string& body,
+                     std::string* failure) {
   if (transport) {
     return (*transport)(url, body);
   }
   http_session http;
   http.set_strict(true);
-  return http.post(url, body, std::string("application/x-www-form-urlencoded"));
+  std::string answer = http.post(url, body, std::string("application/x-www-form-urlencoded"));
+  if (failure) {
+    *failure = http.failure();
+  }
+  return answer;
 }
 
 PairingSession::PairingSession(std::string origin, std::string device_name, Save save, Forget forget,
@@ -56,7 +61,7 @@ PairingSession::View PairingSession::Snapshot() const {
 
 void PairingSession::Publish(bool contacting) {
   View next{pairing.state(), contacting, pairing.user_code(), pairing.link(), pairing.tokens().account_name,
-            pairing.reason()};
+            pairing.reason(), last_failure};
   WithLock(mtx, [&]() {
     view = std::move(next);
   });
@@ -71,7 +76,7 @@ bool PairingSession::WaitUntil(Clock::time_point when) {
 }
 
 std::string PairingSession::Post(std::string_view path, const std::string& body) {
-  return PostForm(transport, origin + std::string(path), body);
+  return PostForm(transport, origin + std::string(path), body, &last_failure);
 }
 
 void PairingSession::GiveBack() {

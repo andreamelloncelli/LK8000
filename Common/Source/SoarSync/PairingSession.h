@@ -26,7 +26,9 @@ namespace soarsync {
 using Transport = std::function<std::string(const std::string& url, const std::string& body)>;
 
 // Strict http_session unless a test transport is given.
-std::string PostForm(const std::optional<Transport>& transport, const std::string& url, const std::string& body);
+// An empty answer means the request failed; `failure`, when given, gets the reason.
+std::string PostForm(const std::optional<Transport>& transport, const std::string& url, const std::string& body,
+                     std::string* failure = nullptr);
 
 class PairingSession final : public Job {
  public:
@@ -42,6 +44,7 @@ class PairingSession final : public Job {
     std::string link;
     std::string account_name;
     std::string reason;
+    std::string failure;  // transport error behind a "network" failure, shown to help diagnose
   };
 
   PairingSession(std::string origin, std::string device_name, Save save, Forget forget,
@@ -57,6 +60,7 @@ class PairingSession final : public Job {
 
  private:
   std::string Post(std::string_view path, const std::string& body);
+  std::string last_failure;  // worker thread only
   void Publish(bool contacting = false);
   bool WaitUntil(Clock::time_point when);
   bool Stopped() const;

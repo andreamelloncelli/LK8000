@@ -53,16 +53,21 @@ size_t data_write_to_string(void* buf, size_t size, size_t nmemb, void* userp) {
 #ifdef ANDROID
 // The system store holds one PEM file per authority, named by an old OpenSSL
 // hash that the OpenSSL bundled with the app does not look up: read them all
-// once into a single bundle.
+// once into a single bundle. Since Android 14 the up-to-date store is the
+// Conscrypt module's; the old folder is read too, for older versions.
 const std::string& android_ca_bundle() {
   static const std::string bundle = []() {
     std::string pem;
-    if (DIR* dir = opendir("/system/etc/security/cacerts")) {
+    for (const std::string folder : {"/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"}) {
+      DIR* dir = opendir(folder.c_str());
+      if (!dir) {
+        continue;
+      }
       while (dirent* entry = readdir(dir)) {
         if (entry->d_name[0] == '.') {
           continue;
         }
-        std::ifstream in(std::string("/system/etc/security/cacerts/") + entry->d_name, std::ios::binary);
+        std::ifstream in(folder + "/" + entry->d_name, std::ios::binary);
         pem.append(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         pem += '\n';
       }
@@ -200,6 +205,7 @@ std::string http_session::request_impl(const std::string& url, const optional_st
     return response;
   }
   catch (std::exception& e) {
+    last_failure = e.what();
     if (last_error != e.what()) {
       last_error = e.what();
       auto error = std::format("request failed: <{}> : {}\n", url, e.what());

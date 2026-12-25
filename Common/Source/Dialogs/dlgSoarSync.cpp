@@ -98,7 +98,12 @@ std::string StatusText(const PairingSession::View& view) {
     case State::Expired:
       return to_utf8(MsgToken<2537>());
     case State::Failed:
-      return (view.reason == "network") ? to_utf8(MsgToken<2538>()) : to_utf8(MsgToken<2540>());
+      if (view.reason == "network") {
+        // the transport's reason, for example a certificate or name error, helps tell causes apart
+        // the field is short: the reason goes first
+        return view.failure.empty() ? to_utf8(MsgToken<2538>()) : "Error: " + view.failure;
+      }
+      return to_utf8(MsgToken<2540>());
     case State::Idle:
     default:
       break;

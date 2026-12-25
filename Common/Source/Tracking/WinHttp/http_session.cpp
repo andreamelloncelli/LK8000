@@ -205,6 +205,7 @@ std::string http_session::request_impl(const std::string& url,
     } while (bytesAvailable > 0);
   }
   catch (std::exception& e) {
+    last_failure = e.what();
     DebugLog(_T("http_session : %s\n"), to_tstring(e.what()).c_str());
     response.clear();
   }
