@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <PMML version="3.0" xmlns="http://www.dmg.org/PMML-3-0" xmlns:xsi="http://www.w3.org/2001/XMLSchema_instance" xsi:noNamespaceSchemaLocation="Dialog.xsd">
   <WndForm Name="frmSoarSync" Type="Dialog" X="0" Y="0" Width="240" Height="300" Caption="_@M2527_" Font="2" >
-    <WndProperty Name="prpServer" Caption="_@M2528_" X="2" Y="2" Width="-2" Height="22" Keyboard="1" Font="2" CaptionWidth="60">
-      <DataField DataType="string" OnDataAccess="OnServer" />
-    </WndProperty>
-    <WndProperty Name="prpStatus" Caption="" X="2" Y="-1" Width="-2" Height="22" Font="2" CaptionWidth="0" ReadOnly="1" />
+    <!-- frames wrap long text: the whole address and any error stay readable -->
+    <WndFrame Name="frmServer" X="2" Y="2" Width="-2" Height="40" Font="2" />
+    <WndFrame Name="frmStatus" X="2" Y="-1" Width="-2" Height="40" Font="2" />
     <WndProperty Name="prpCode" Caption="_@M2541_" X="2" Y="-1" Width="-2" Height="30" Font="1" CaptionWidth="60" ReadOnly="1" />
-    <WndOwnerDrawFrame Name="frmQr" X="2" Y="-1" Width="-2" Height="174" Font="2" OnPaint="OnPaintQr" />
-    <WndButton Name="cmdConnect" Caption="_@M2529_" X="2" Y="264" Width="78" Height="32" Font="2" OnClickNotify="OnConnectClicked" />
-    <WndButton Name="cmdOpen" Caption="_@M2531_" X="81" Y="264" Width="78" Height="32" Font="2" OnClickNotify="OnOpenClicked" />
-    <WndButton Name="cmdClose" Caption="_@M186_" X="160" Y="264" Width="78" Height="32" Font="2" OnClickNotify="OnCloseClicked" />
+    <WndOwnerDrawFrame Name="frmQr" X="2" Y="-1" Width="-2" Height="146" Font="2" OnPaint="OnPaintQr" />
+    <WndButton Name="cmdServer" Caption="_@M2528_" X="2" Y="264" Width="58" Height="32" Font="2" OnClickNotify="OnServerClicked" />
+    <WndButton Name="cmdConnect" Caption="_@M2529_" X="61" Y="264" Width="58" Height="32" Font="2" OnClickNotify="OnConnectClicked" />
+    <WndButton Name="cmdOpen" Caption="_@M2531_" X="120" Y="264" Width="58" Height="32" Font="2" OnClickNotify="OnOpenClicked" />
+    <WndButton Name="cmdClose" Caption="_@M186_" X="179" Y="264" Width="59" Height="32" Font="2" OnClickNotify="OnCloseClicked" />
   </WndForm>
 </PMML>

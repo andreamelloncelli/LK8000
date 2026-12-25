@@ -17,6 +17,7 @@
 #include "externs.h"
 #include "WindowControls.h"
 #include "dlgTools.h"
+#include "Dialogs.h"
 #include "resource.h"
 #include "LKLanguage.h"
 #include "LKObjects.h"
@@ -78,7 +79,15 @@ void SetText(WndForm* form, const TCHAR* name, const std::string& text, std::str
   if (auto* wp = form->FindByName<WndProperty>(name)) {
     wp->SetText(to_tstring(text).c_str());
     wp->RefreshDisplay();
+  } else if (auto* w = form->FindByName(name)) {
+    w->SetCaption(to_tstring(text).c_str());  // a frame: wraps long text over its lines
   }
+}
+
+std::string shown_server;
+
+void ShowServer(WndForm* form) {
+  SetText(form, _T("frmServer"), to_utf8(MsgToken<2528>()) + ": " + server_address, shown_server);
 }
 
 void SetCaption(WndForm* form, const TCHAR* name, const TCHAR* caption) {
@@ -123,7 +132,7 @@ void Update(WndForm* form) {
   }
   const bool waiting = view.state == State::WaitingForPilot && !view.user_code.empty();
 
-  SetText(form, _T("prpStatus"), StatusText(view), shown_status);
+  SetText(form, _T("frmStatus"), StatusText(view), shown_status);
   SetText(form, _T("prpCode"), waiting ? view.user_code : std::string(), shown_code);
 
   const bool connected = stored.has_value();
@@ -180,19 +189,16 @@ void OnPaintQr(WndOwnerDrawFrame* sender, LKSurface& surface) {
   }
 }
 
-void OnServer(DataField* sender, DataField::DataAccessKind_t mode) {
-  switch (mode) {
-    case DataField::daGet:
-      sender->SetAsString(to_tstring(server_address).c_str());
-      break;
-    case DataField::daPut:
-    case DataField::daChange:
-      server_address = to_utf8(sender->GetAsString());
-      ReloadLink();  // a link belongs to one server
-      break;
-    default:
-      break;
-  }
+// The address is shown whole in a frame; this button edits it.
+void OnServerClicked(WndButton* button) {
+  WndForm* form = button->GetParentWndForm();
+  TCHAR text[200];
+  lk::strcpy(text, to_tstring(server_address).c_str());
+  dlgTextEntryShowModal(text, std::size(text));
+  server_address = to_utf8(text);
+  ReloadLink();  // a link belongs to one server
+  ShowServer(form);
+  Update(form);
 }
 
 void OnConnectClicked(WndButton* button) {
@@ -210,7 +216,7 @@ void OnConnectClicked(WndButton* button) {
 
   auto server = NormaliseServer(server_address);
   if (!server || path.empty()) {
-    SetText(form, _T("prpStatus"), to_utf8(MsgToken<2539>()), shown_status);
+    SetText(form, _T("frmStatus"), to_utf8(MsgToken<2539>()), shown_status);
     return;
   }
   server_address = *server;
@@ -261,7 +267,7 @@ void OnCloseClicked(WndButton* button) {
 
 void dlgSoarSyncShowModal() {
   CallBackTableEntry_t CallBackTable[] = {
-      CallbackEntry(OnServer),
+      CallbackEntry(OnServerClicked),
       CallbackEntry(OnPaintQr),
       CallbackEntry(OnConnectClicked),
       CallbackEntry(OnOpenClicked),
@@ -274,6 +280,7 @@ void dlgSoarSyncShowModal() {
   ReloadLink();
   shown_link.clear();
   shown_status = "-";
+  shown_server = "-";
   shown_code = "-";
   shown_connected = true;  // forces the first caption
   qr.reset();
@@ -282,6 +289,7 @@ void dlgSoarSyncShowModal() {
   if (!form) {
     return;
   }
+  ShowServer(form.get());
   Update(form.get());
   form->SetTimerNotify(500, OnTimer);
   form->ShowModal();
