@@ -487,7 +487,8 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
   CHECK_FALSE(session->Snapshot().account_name.empty());
   CHECK(refresh.rfind("sst_r_", 0) == 0);
   MESSAGE("connected to account: " << session->Snapshot().account_name);
-  // With SOARSYNC_E2E_IGC=<a valid IGC file>: the flight goes up, then a second run sends nothing.
+  // With SOARSYNC_E2E_IGC=<a valid IGC file the account does not have>: the flight goes up, streamed; a second run
+  // checks it again and sends nothing.
   if (const char* igc = std::getenv("SOARSYNC_E2E_IGC")) {
     const std::string folder = log_folder + "/logger";
     REQUIRE(mkdir(folder.c_str(), 0700) == 0);
@@ -504,7 +505,9 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
     env.state_path = log_folder + "/flights.txt";
     env.cache_path = log_folder + "/hashes.txt";
     env.logger_folder = folder;
-    env.http = StrictHttp();
+    const StrictCalls calls = StrictTransport();
+    env.http = calls.http;
+    env.upload = calls.upload;
     env.now = [] { return static_cast<int64_t>(time(nullptr)) + 120; };  // past the settle time
     env.log = [&sync_log](const std::string& text) { sync_log.Line(text); };
     env.whole_archive = true;
@@ -512,7 +515,9 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
     CHECK_MESSAGE(report.sent == 1, "stopped by: " << report.stopped_by);
     CHECK(report.failed == 0);
     report = RunSync(env);
-    CHECK(report.nothing_to_do);
+    // by hand every file is checked again: the server has it, nothing is sent
+    CHECK(report.sent == 0);
+    CHECK(report.known == 1);
     refresh = LoadLink(env.link_path)->refresh_token;  // rotated by the runs
   }
   auto revoke = std::make_shared<RevokeJob>(origin, refresh, std::nullopt, log_folder);

@@ -21,6 +21,8 @@ class http_session : public http_session_base<http_session> {
   friend class http_session_base<http_session>;
 
  public:
+  static constexpr bool can_stream = true;  // post_stream is supported
+
   using base = http_session_base<http_session>;
   using optional_string = base::optional_string;
 

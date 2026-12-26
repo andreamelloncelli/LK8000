@@ -19,6 +19,7 @@ namespace NetUtil {
 namespace {
     Java::TrivialClass cls;
     jmethodID getNetState_method;
+    jmethodID isMetered_method;
 }
 
 bool Initialise(JNIEnv *env) {
@@ -29,8 +30,9 @@ bool Initialise(JNIEnv *env) {
         return false;
     }
     getNetState_method = env->GetStaticMethodID(cls, "getNetState", "()I");
+    isMetered_method = env->GetStaticMethodID(cls, "isMetered", "()I");
 
-    return (getNetState_method != nullptr);
+    return (getNetState_method != nullptr && isMetered_method != nullptr);
 }
 
 void Deinitialise(JNIEnv *env) {
@@ -39,6 +41,13 @@ void Deinitialise(JNIEnv *env) {
 
 int getNetState(JNIEnv *env) {
     return env->CallStaticIntMethod(cls, getNetState_method);
+}
+
+int isMetered(JNIEnv *env) {
+    if (!cls.IsDefined() || !isMetered_method) {
+        return -1;
+    }
+    return env->CallStaticIntMethod(cls, isMetered_method);
 }
 
 }
