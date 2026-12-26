@@ -16,6 +16,7 @@
 #include <ctime>
 #include <memory>
 #include <mutex>
+#include "AircraftSync.h"
 #include "Jobs.h"
 #include "SessionLog.h"
 #include "TokenStore.h"
@@ -55,14 +56,17 @@ void SetStatus(std::string text) {
   status_text = std::move(text);
 }
 
-std::string Describe(const SyncReport& r) {
+std::string Describe(const SyncReport& r, const char* title = "Flights") {
   if (r.disconnected) {
     return "Soar Studio: this device is no longer connected";
   }
-  if (r.nothing_to_do && r.stopped_by.empty()) {
-    return "Flights: nothing new to send";
+  if (r.scope_refused) {
+    return std::string(title) + ": " + r.note;  // quiet: "pair again to send aircraft"
   }
-  std::string text = "Flights: " + std::to_string(r.sent) + " sent";
+  if (r.nothing_to_do && r.stopped_by.empty()) {
+    return std::string(title) + ": nothing new to send";
+  }
+  std::string text = std::string(title) + ": " + std::to_string(r.sent) + " sent";
   if (r.known) {
     text += ", " + std::to_string(r.known) + " already there";
   }
@@ -134,9 +138,33 @@ class FlightSyncJob final : public Job {
     env.gzip_level = 6;
 #endif
     env.whole_archive = whole_archive;
-    const SyncReport report = RunSync(env);
-    if (!discard.load()) {
-      SetStatus(stop.load() ? "Flights: paused, the rest after landing" : Describe(report));
+
+    // aircraft after flights, with their own state and answers, the same token (aircraft.md, On the device)
+    TCHAR configuration[MAX_PATH];
+    LocalPath(configuration, _T(LKD_CONF));
+    SyncEnv aircraft = env;
+    aircraft.kind = &AircraftKind();
+    aircraft.state_path = AircraftStatePath();
+    aircraft.cache_path.clear();
+    aircraft.logger_folder = configuration;
+    aircraft.progress = [](int done, int total) {
+      SetStatus("Aircraft: sending " + std::to_string(done + 1) + " of " + std::to_string(total) + "...");
+    };
+    aircraft.whole_archive = false;
+    std::string access;  // refreshed once for both kinds
+    env.access = &access;
+    aircraft.access = &access;
+
+    const std::vector<SyncReport> reports = RunKinds({&env, &aircraft});
+    if (!discard.load() && !reports.empty()) {
+      std::string text = stop.load() ? "Flights: paused, the rest after landing" : Describe(reports[0]);
+      if (reports.size() > 1 && !reports[0].disconnected && !stop.load()) {
+        const SyncReport& a = reports[1];
+        if (!(a.nothing_to_do && a.stopped_by.empty() && !a.scope_refused)) {
+          text += "\n" + Describe(a, "Aircraft");  // nothing new for aircraft: not worth a line
+        }
+      }
+      SetStatus(text);
     }
   }
 
@@ -227,9 +255,10 @@ void ForgetSyncState() {
   if (running) {
     running->Discard();
   }
-  const std::string path = SyncStatePath();
-  if (!path.empty()) {
-    std::remove(path.c_str());
+  for (const std::string& path : {SyncStatePath(), AircraftStatePath()}) {
+    if (!path.empty()) {
+      std::remove(path.c_str());  // a new pairing may have a wider scope: aircraft are asked again
+    }
   }
   SetStatus({});
 }

@@ -14,6 +14,7 @@
 #include <sys/stat.h>
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <set>
@@ -49,6 +50,17 @@ std::string RefreshBody(std::string_view refresh_token) {
 
 std::vector<std::string> Bearer(const std::string& access) {
   return {"Authorization: Bearer " + access};
+}
+
+bool ScopeRefused(int status, const std::string& error) {
+  return status == 403 && error == "insufficient_scope";
+}
+
+// The run stops quietly for this kind until a new pairing (file-sync.md, Token scope 6): flights never wait for it.
+void RefuseScope(const FileKind& kind, SyncState& state, SyncReport& report) {
+  state.scope_refused = true;
+  report.scope_refused = true;
+  report.note = std::string("pair again to send ") + kind.noun;
 }
 
 int64_t Clamp(int64_t wait) {
@@ -165,6 +177,12 @@ SyncReport RunSyncImpl(SyncEnv& env) {
   if (state.full_check == 0) {
     state.full_check = start;  // the first whole check is 90 days after the first run
   }
+  if (state.scope_refused) {
+    report.scope_refused = true;
+    report.nothing_to_do = true;
+    report.note = std::string("pair again to send ") + kind.noun;
+    return report;  // no network, no retry: a new pairing removes the state file
+  }
   if (!env.whole_archive && start < state.next_run) {
     report.stopped_by = "waiting for the server";
     return report;
@@ -187,18 +205,18 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     save();
     return report;
   }
-  if (archive) {
+  if (archive || kind.named) {
     std::vector<std::string> all;
     for (const auto& f : files) {
-      all.push_back(f.sha256);
+      all.push_back(StateKey(kind, f));
     }
-    state.KeepOnly(all);  // only a scan of the whole folder knows which files are gone
+    state.KeepOnly(all);  // only a scan of the whole folder knows which files are gone; a named kind scans all
   }
 
   // pending files; on a whole check the sent ones too, so a file the server lost goes again (rule 8)
   std::vector<FlightFile> pending;
   for (const auto& f : files) {
-    const auto e = state.Get(f.sha256);
+    const auto e = state.Get(StateKey(kind, f));
     const bool due = archive || e.next_try <= start;
     const bool wanted = e.kind == SyncState::Kind::Pending || (archive && e.kind == SyncState::Kind::Confirmed);
     if (wanted && due) {
@@ -221,37 +239,52 @@ SyncReport RunSyncImpl(SyncEnv& env) {
   const int total = static_cast<int>(pending.size());
   Line(env, std::to_string(total) + " " + kind.noun + " pending" + (archive ? " (whole archive, every file checked again)" : ""));
 
-  std::string access;
-  if (RefreshTokens(env, state, start, access, report) != Refresh::Ok) {
+  std::string access = env.access ? *env.access : std::string();
+  if (access.empty() && RefreshTokens(env, state, start, access, report) != Refresh::Ok) {
     report.left = total;
     if (!report.disconnected) {
       save();  // a forgotten link takes its state with it
     }
     return report;
   }
+  if (env.access) {
+    *env.access = access;
+  }
 
   // which of them the server lacks, 500 at a time
-  std::set<std::string> missing;
+  std::set<std::string> missing;  // state keys
   for (size_t at = 0; at < pending.size(); at += kMaxCheckHashes) {
     nlohmann::json hashes = nlohmann::json::array();
     for (size_t i = at; i < std::min(pending.size(), at + kMaxCheckHashes); ++i) {
-      hashes.push_back(pending[i].sha256);
+      if (kind.named) {
+        hashes.push_back({{"name", pending[i].name}, {"sha256", pending[i].sha256}});
+      } else {
+        hashes.push_back(pending[i].sha256);
+      }
     }
-    const std::string body = nlohmann::json{{"hashes", hashes}}.dump();
+    const std::string body = nlohmann::json{{kind.named ? "files" : "hashes", hashes}}.dump();
     HttpAnswer a = env.http(env.origin + std::string(kind.check_path), Bearer(access), body, "application/json", kSmallTimeoutS);
     Line(env, "check " + std::to_string(hashes.size()) + " -> status " + std::to_string(a.status));
     if (a.status == 200) {
       auto json = nlohmann::json::parse(a.body, nullptr, false);
       if (json.is_object() && json.contains("missing") && json["missing"].is_array()) {
         for (const auto& h : json["missing"]) {
-          if (h.is_string()) {
+          if (!kind.named && h.is_string()) {
             missing.insert(h.get<std::string>());
+          } else if (kind.named && h.is_object() && h.contains("name") && h["name"].is_string() && h.contains("sha256") &&
+                     h["sha256"].is_string()) {
+            FlightFile named;
+            named.name = h["name"].get<std::string>();
+            named.sha256 = h["sha256"].get<std::string>();
+            missing.insert(StateKey(kind, named));
           }
         }
         continue;
       }
     }
-    if (a.status == 429 || a.status == 503) {
+    if (ScopeRefused(a.status, ErrorOf(a.body))) {
+      RefuseScope(kind, state, report);
+    } else if (a.status == 429 || a.status == 503) {
       Stop(state, a, start, 60, report, "the server is busy");
     } else {
       report.stopped_by = a.status == 0 ? "no answer from the server" : "the check failed";
@@ -261,8 +294,8 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     return report;
   }
   for (const auto& f : pending) {
-    if (!missing.count(f.sha256)) {
-      state.Set(f.sha256, {SyncState::Kind::Confirmed, 0, 0});  // stored or deleted: never asked again
+    if (!missing.count(StateKey(kind, f))) {
+      state.Set(StateKey(kind, f), {SyncState::Kind::Confirmed, 0, 0});  // stored or deleted: never asked again
       report.known += 1;
     }
   }
@@ -272,10 +305,11 @@ SyncReport RunSyncImpl(SyncEnv& env) {
   int in_a_row = 0;
   int done = report.known;
   for (const FlightFile& f : pending) {
-    if (!missing.count(f.sha256)) {
+    const std::string key = StateKey(kind, f);
+    if (!missing.count(key)) {
       continue;
     }
-    const bool stopped_early = !report.stopped_by.empty();
+    const bool stopped_early = !report.stopped_by.empty() || report.scope_refused;
     if (ending() || stopped_early || (!by_hand && env.now() - start > env.budget_s)) {
       report.left += 1;
       continue;
@@ -283,14 +317,16 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     if (env.progress) {
       env.progress(done, total);
     }
-    ++done;
+    ++done;  // also the file's number in the log, never its name (file-sync.md, Logs)
     try {
       std::vector<std::string> headers = Bearer(access);
       headers.push_back("X-Soar-Sha256: " + f.sha256);
-      if (auto name = DisplayName(f.name); !name.empty()) {
+      if (kind.named) {
+        headers.push_back("X-Soar-Name: " + PercentEncode(f.name));
+      } else if (auto name = DisplayName(f.name); !name.empty()) {
         headers.push_back("X-Soar-Filename: " + name);
       }
-      if (env.gzip_level > 0) {
+      if (env.gzip_level > 0 && !f.in_memory) {
         headers.push_back("Content-Encoding: gzip");
       }
       const std::string path = env.logger_folder + "/" + f.name;
@@ -298,12 +334,32 @@ SyncReport RunSyncImpl(SyncEnv& env) {
       HttpAnswer a;
       bool changed = false;
       for (int attempt = 0; attempt < 2; ++attempt) {
+        if (f.in_memory) {
+          // read at the scan, small: sent as it is, the same bytes on every try
+          if (f.bytes.size() > kind.max_bytes) {
+            a = HttpAnswer{};
+            a.status = 413;
+            Line(env, "file " + std::to_string(done) + ": too large, not sent");
+            break;
+          }
+          size_t at = 0;
+          const BodyReader reader = [&f, &at](char* buffer, size_t size) {
+            const size_t n = std::min(size, f.bytes.size() - at);
+            std::memcpy(buffer, f.bytes.data() + at, n);
+            at += n;
+            return static_cast<long>(n);
+          };
+          a = env.upload(env.origin + std::string(kind.upload_path), headers, reader, "application/octet-stream", kUploadTimeoutS);
+          const std::string error = LoggableError(a.body);
+          Line(env, "file " + std::to_string(done) + " (" + std::to_string(f.bytes.size()) + " bytes) -> status " +
+                        std::to_string(a.status) + (error.empty() ? "" : " " + error));
+        } else {
         // each try reads the file again from the start, 64 KB at a time
         auto stream = std::make_unique<FileStream>(path, env.gzip_level, kind.max_bytes);
         if (stream->TooLarge()) {
           a = HttpAnswer{};
           a.status = 413;
-          Line(env, f.name + ": too large, not sent");
+          Line(env, "file " + std::to_string(done) + ": too large, not sent");
           break;
         }
         if (!stream->Opened()) {
@@ -313,13 +369,14 @@ SyncReport RunSyncImpl(SyncEnv& env) {
         const BodyReader reader = [&stream](char* buffer, size_t size) { return stream->Read(buffer, size); };
         a = env.upload(env.origin + std::string(kind.upload_path), headers, reader, "application/octet-stream", kUploadTimeoutS);
         const std::string error = LoggableError(a.body);
-        Line(env, f.name + " (" + std::to_string(stream->RawBytes()) + " bytes, " + std::to_string(stream->SentBytes()) +
+        Line(env, "file " + std::to_string(done) + " (" + std::to_string(stream->RawBytes()) + " bytes, " + std::to_string(stream->SentBytes()) +
                       " sent) -> status " + std::to_string(a.status) + (error.empty() ? "" : " " + error));
         // A server may answer before the body has all gone (busy, refused, already there): then nothing can be
         // said of the bytes, and the answer is handled as it is. Only a body sent whole is compared with the hash.
         if (stream->Failed() || (stream->Finished() && !stream->Matches(f.sha256))) {
           changed = true;  // unreadable, or changed since it was hashed: the next scan hashes it again
           break;
+        }
         }
         if (a.status == 422 && attempt == 0) {
           continue;  // damaged on the way: once more
@@ -330,6 +387,9 @@ SyncReport RunSyncImpl(SyncEnv& env) {
             break;
           }
           headers[0] = "Authorization: Bearer " + access;
+          if (env.access) {
+            *env.access = access;
+          }
           continue;
         }
         break;
@@ -347,38 +407,41 @@ SyncReport RunSyncImpl(SyncEnv& env) {
       }
       const std::string error = ErrorOf(a.body);
       if (a.status == 201 || a.status == 200) {
-        state.Set(f.sha256, {SyncState::Kind::Confirmed, 0, 0});
+        state.Set(key, {SyncState::Kind::Confirmed, 0, 0});
         (a.status == 201 ? report.sent : report.known) += 1;
         in_a_row = 0;
       } else if ((a.status == 400 && error == kind.refused_code) || a.status == 413 || a.status == 415) {
-        state.Set(f.sha256, {SyncState::Kind::Rejected, 0, 0});
+        state.Set(key, {SyncState::Kind::Rejected, 0, 0});
         report.rejected += 1;
         in_a_row = 0;
       } else if (a.status == 429 || a.status == 503) {
-        Failed(state, f.sha256, start, report);
+        Failed(state, key, start, report);
         Stop(state, a, start, 60, report, "the server is busy");
       } else if (a.status == 507) {
-        Failed(state, f.sha256, start, report);
+        Failed(state, key, start, report);
         Stop(state, a, start, kMaxWaitS, report, "the account or the server is full");
       } else if (report.disconnected) {
         report.left += 1;
+      } else if (ScopeRefused(a.status, error)) {
+        RefuseScope(kind, state, report);
+        report.left += 1;
       } else if (a.status == 401 || a.status == 403) {
-        Failed(state, f.sha256, start, report);
+        Failed(state, key, start, report);
         if (report.stopped_by.empty()) {
           report.stopped_by = "the server refused this device";
         }
       } else if (a.status >= 500) {
-        Failed(state, f.sha256, start, report);
+        Failed(state, key, start, report);
         Stop(state, a, start, 300, report, "server error");
       } else {
-        Failed(state, f.sha256, start, report);
+        Failed(state, key, start, report);
         if (++in_a_row >= kFailuresInARow || a.status == 0) {
           report.stopped_by = a.status == 0 ? "no answer from the server" : "uploads keep failing";
         }
       }
     } catch (const std::bad_alloc&) {
-      Failed(state, f.sha256, start, report);  // not enough memory for this one: the others still go
-      Line(env, f.name + ": not enough memory");
+      Failed(state, key, start, report);  // not enough memory for this one: the others still go
+      Line(env, "file " + std::to_string(done) + ": not enough memory");
     }
   }
   if (archive && report.left == 0 && report.failed == 0 && report.stopped_by.empty()) {
@@ -395,9 +458,43 @@ SyncReport RunSyncImpl(SyncEnv& env) {
 
 }  // namespace
 
+std::string StateKey(const FileKind& kind, const FlightFile& file) {
+  return kind.named ? Sha256Text(file.name + "\n" + file.sha256) : file.sha256;
+}
+
+std::string PercentEncode(std::string_view text) {
+  static constexpr char kDigits[] = "0123456789ABCDEF";
+  std::string out;
+  for (unsigned char c : text) {
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == '_' || c == '~') {
+      out.push_back(static_cast<char>(c));
+    } else {
+      out += '%';
+      out.push_back(kDigits[c >> 4]);
+      out.push_back(kDigits[c & 0x0F]);
+    }
+  }
+  return out;
+}
+
+std::vector<SyncReport> RunKinds(const std::vector<SyncEnv*>& kinds) {
+  std::vector<SyncReport> reports;
+  for (SyncEnv* env : kinds) {
+    if (!env) {
+      continue;
+    }
+    if (!reports.empty() && (reports.back().disconnected || env->stopped() || env->discarded())) {
+      break;  // a busy, full or refusing server for one kind never stops the next; these do
+    }
+    reports.push_back(RunSync(*env));
+  }
+  return reports;
+}
+
 SyncReport RunSync(SyncEnv& env) {
-  if (!env.kind) {
-    SyncReport report;  // a caller that forgot the kind: nothing to send, never a crash
+  const FileKind* kind = env.kind;
+  if (!kind || !kind->noun || !kind->refused_code || !kind->scan || kind->check_path.empty() || kind->upload_path.empty()) {
+    SyncReport report;  // a caller that forgot the kind or part of it: nothing to send, never a crash
     report.stopped_by = "internal error";
     return report;
   }
@@ -455,6 +552,49 @@ TEST_CASE("SoarSync file sync, flights kind" * doctest::skip(kSyncTestsOnDevice)
     const SyncReport r = RunSync(env);
     CHECK(r.stopped_by == "internal error");
     CHECK(server.calls.empty());
+  }
+
+  SUBCASE("a kind missing its scan, noun or refusal code refuses at once (problem 9)") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    Pair(f, kNow - 3600);
+    f.Flight("a.igc", "Aa\r\n", kNow - 600);
+    for (int broken = 0; broken < 3; ++broken) {
+      FileKind kind = FlightKind();
+      if (broken == 0) {
+        kind.scan = nullptr;
+      } else if (broken == 1) {
+        kind.noun = nullptr;
+      } else {
+        kind.refused_code = nullptr;
+      }
+      SyncEnv env = Env(f, server, &clock);
+      env.kind = &kind;
+      const SyncReport r = RunSync(env);
+      CHECK(r.stopped_by == "internal error");
+      CHECK(server.calls.empty());
+    }
+  }
+
+  SUBCASE("the session log never holds a file name (problem 7)") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    Pair(f, kNow - 3600);
+    f.Flight("private-name.igc", "Aa\r\n", kNow - 600);
+    f.Flight("private-big.igc", "A" + std::string(100, 'B'), kNow - 500);
+    FileKind kind = FlightKind();
+    kind.max_bytes = 50;  // the second file is too large: its line is checked too
+    SyncEnv env = Env(f, server, &clock);
+    env.kind = &kind;
+    std::string log;
+    env.log = [&log](const std::string& line) { log += line + "\n"; };
+    const SyncReport r = RunSync(env);
+    CHECK(r.sent == 1);
+    CHECK(r.rejected == 1);
+    CHECK(log.find("private") == std::string::npos);
+    CHECK(log.find("bytes") != std::string::npos);  // the size and the status are still there
   }
 
   SUBCASE("without a link nothing goes on the network") {

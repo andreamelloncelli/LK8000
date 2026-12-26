@@ -31,10 +31,17 @@ struct FlightFile {
   uint64_t size = 0;   // bytes
   int64_t mtime = 0;   // seconds since the epoch
   std::string sha256;  // 64 lowercase hex characters
+  // kinds whose files are small and may not be plain files (an aircraft's polar inside LK8000's archive):
+  // the bytes as read at the scan, sent as they are
+  bool in_memory = false;
+  std::string bytes;
 };
 
 // SHA-256 of a whole file, read in fixed-size chunks; empty when unreadable.
 std::optional<std::string> Sha256File(const std::string& path);
+
+// SHA-256 of bytes in memory, as hex.
+std::string Sha256Text(const std::string& bytes);
 
 // Hex text of a 32-byte digest.
 std::string ToHex(const unsigned char* digest, size_t size);

@@ -41,6 +41,10 @@ void SyncState::Parse(const std::string& text) {
       fields >> next_run;
     } else if (first == "full") {
       fields >> full_check;
+    } else if (first == "scope") {
+      int refused = 0;
+      fields >> refused;
+      scope_refused = refused == 1;
     } else if (first.size() == 64) {
       std::string kind;
       Entry e;
@@ -55,6 +59,9 @@ void SyncState::Parse(const std::string& text) {
 std::string SyncState::Serialise() const {
   std::ostringstream out;
   out << "since " << since << "\nnext " << next_run << "\nfull " << full_check << "\n";
+  if (scope_refused) {
+    out << "scope 1\n";
+  }
   for (const auto& [sha, e] : entries) {
     out << sha << ' ' << KindCode(e.kind) << ' ' << e.failures << ' ' << e.next_try << '\n';
   }

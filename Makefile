@@ -1298,6 +1298,7 @@ DLGS	:=\
 TRACKING := \
 	$(SRC)/SoarSync/FlightIndex.cpp \
 	$(SRC)/SoarSync/FileSync.cpp \
+	$(SRC)/SoarSync/AircraftSync.cpp \
 	$(SRC)/SoarSync/FlightSync.cpp \
 	$(SRC)/SoarSync/SyncState.cpp \
 	$(SRC)/SoarSync/SyncTransport.cpp \

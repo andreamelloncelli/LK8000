@@ -836,6 +836,7 @@ add_library( LK8000 SHARED
 	Common/Source/Tracking/Tracking.cpp
     Common/Source/SoarSync/FlightIndex.cpp
     Common/Source/SoarSync/FileSync.cpp
+    Common/Source/SoarSync/AircraftSync.cpp
     Common/Source/SoarSync/FlightSync.cpp
     Common/Source/SoarSync/SyncState.cpp
     Common/Source/SoarSync/SyncTransport.cpp

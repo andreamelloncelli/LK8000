@@ -48,6 +48,9 @@ class SyncState {
   int64_t since = 0;       // automatic runs send files recorded from this time; older ones by hand
   int64_t next_run = 0;    // no automatic run before (Retry-After, a full server)
   int64_t full_check = 0;  // the last time every file was checked again with the server (rule 8)
+  // the server refused this kind for the device's token (insufficient_scope): nothing is sent or retried
+  // until the device is paired again, which removes this file. Written only when set, so older files read as before.
+  bool scope_refused = false;
 
  private:
   std::map<std::string, Entry> entries;

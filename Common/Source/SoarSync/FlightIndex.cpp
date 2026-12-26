@@ -52,6 +52,15 @@ std::string ToHex(const unsigned char* digest, size_t size) {
   return out;
 }
 
+std::string Sha256Text(const std::string& bytes) {
+  sha256_ctx ctx;
+  sha256_init(&ctx);
+  sha256_update(&ctx, reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<unsigned int>(bytes.size()));
+  unsigned char digest[SHA256_DIGEST_SIZE];
+  sha256_final(&ctx, digest);
+  return ToHex(digest, SHA256_DIGEST_SIZE);
+}
+
 std::optional<std::string> Sha256File(const std::string& path) {
   std::unique_ptr<FILE, FileCloser> file(fopen(path.c_str(), "rb"));
   if (!file) {
@@ -127,6 +136,9 @@ bool HashCache::Load(const std::string& path) {
 }
 
 bool HashCache::Save(const std::string& path) const {
+  if (path.empty()) {
+    return false;  // a kind without a cache (aircraft): nothing written, never a stray file
+  }
   // Written to a temporary file then renamed, so a crash never leaves half a cache.
   const std::string tmp = path + ".tmp";
   {

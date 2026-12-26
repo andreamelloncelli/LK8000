@@ -25,7 +25,9 @@ constexpr std::string_view kAuthorizePath = "/api/v1/device/authorize";
 constexpr std::string_view kTokenPath = "/api/v1/device/token";
 constexpr std::string_view kRevokePath = "/api/v1/device/revoke";
 constexpr std::string_view kClientId = "lk8000";
-constexpr std::string_view kScope = "flights:write";
+// files:write sends flights and aircraft (file-sync.md, Token scope); a device paired earlier with flights:write
+// keeps its link and sends flights only, until the pilot pairs it again.
+constexpr std::string_view kScope = "files:write";
 constexpr size_t kMaxDeviceName = 60;
 // Soar Studio develop environment until it has its own domain; the pilot can change it.
 constexpr std::string_view kDefaultServer = "https://soar-studio-development-74a1f5a9.up.railway.app";

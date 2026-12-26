@@ -10,10 +10,15 @@
 #include "WinPilot.h"
 #include "Quadratic.h"
 #include <string_view>
+#include "utils/zzip_file_stream.h"
 
 void WeightOffset(double wload);
 
 bool ReadWinPilotPolar();
+
+// The polar a profile names, opened as the polar loader opens it (absolute, _Polars, old name, system);
+// szFile (MAX_PATH characters) receives the path tried last. Also used by Soar Studio sync.
+zzip_file_stream OpenPolarFile(const TCHAR* polar_name, TCHAR* szFile);
 
 
 namespace GliderPolar {

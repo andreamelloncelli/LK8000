@@ -298,7 +298,7 @@ TEST_CASE("SoarSync device name and form bodies") {
   CHECK(CleanDeviceName("  Kobo Clara HD\n\x01 (v2)  ") == "Kobo Clara HD (v2)");
   CHECK(CleanDeviceName("\xC3\xA9\xE2\x80\x8B") == "LK8000");
   CHECK(CleanDeviceName(std::string(100, 'a')).size() == kMaxDeviceName);
-  CHECK(AuthorizeBody("Pixel 8") == "client_id=lk8000&scope=flights%3Awrite&device_name=Pixel+8");
+  CHECK(AuthorizeBody("Pixel 8") == "client_id=lk8000&scope=files%3Awrite&device_name=Pixel+8");
   CHECK(TokenBody("a/b") ==
         "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=a%2Fb&client_id=lk8000");
 }

@@ -449,6 +449,7 @@ TEST_CASE("SoarSync session log keeps no secrets" * doctest::skip(kOnDevice)) {
 // Runs only with SOARSYNC_E2E=<https origin of a running Soar Studio>: real strict
 // transport, real server. The user code goes to SOARSYNC_E2E_CODE_FILE so a script can
 // approve it on the website side; then the refresh token is given back with RevokeJob.
+#include "AircraftSync.h"
 #include "FlightSync.h"
 #include "TokenStore.h"
 #include <sys/stat.h>
@@ -520,6 +521,45 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
     CHECK(report.sent == 0);
     CHECK(report.known == 1);
     refresh = LoadLink(env.link_path)->refresh_token;  // rotated by the runs
+  }
+  // With SOARSYNC_E2E_AIRCRAFT=<polar name LK8000 ships, e.g. ASW-19.plr>: a profile naming it goes, and the polar
+  // found by LK8000's own lookup, byte for byte (a second check finds nothing missing). Copies of what was sent are
+  // left in SOARSYNC_E2E_AIRCRAFT_OUT for a script to compare with the site's downloads.
+  if (const char* polar = std::getenv("SOARSYNC_E2E_AIRCRAFT")) {
+    const std::string conf = log_folder + "/conf";
+    REQUIRE(mkdir(conf.c_str(), 0700) == 0);
+    const std::string profile = std::string("### e2e\r\nAircraftCategory1=0\r\nPolarFile1=\"") + polar +
+                                "\"\r\nSafteySpeed1=55560\r\nAircraftType1=\"E2E Test\"\r\nAircraftRego1=\"D-0000\"\r\n"
+                                "CompetitionID1=\"T0\"\r\n";
+    std::ofstream(conf + "/E2E Test.acf", std::ios::binary) << profile;
+    if (!LoadLink(log_folder + "/link.txt")) {
+      REQUIRE(SaveLink(log_folder + "/link.txt", {origin, refresh, "e2e"}));
+    }
+    SessionLog sync_log(log_folder, "sync");
+    SyncEnv env;
+    env.kind = &AircraftKind();
+    env.origin = origin;
+    env.link_path = log_folder + "/link.txt";
+    env.state_path = log_folder + "/aircraft.txt";
+    env.logger_folder = conf;
+    const StrictCalls calls = StrictTransport();
+    env.http = calls.http;
+    env.upload = calls.upload;
+    env.now = [] { return static_cast<int64_t>(time(nullptr)) + 120; };  // past the settle time
+    env.log = [&sync_log](const std::string& text) { sync_log.Line(text); };
+    SyncReport report = RunSync(env);
+    CHECK_MESSAGE(report.sent == 2, "stopped by: " << report.stopped_by << ", note: " << report.note);
+    CHECK(report.failed == 0);
+    std::remove(env.state_path.c_str());  // forget what was sent: the server must say it has both, byte for byte
+    report = RunSync(env);
+    CHECK(report.sent == 0);
+    CHECK(report.known == 2);
+    if (const char* out = std::getenv("SOARSYNC_E2E_AIRCRAFT_OUT")) {
+      for (const FlightFile& f : env.kind->scan(conf, *std::make_unique<HashCache>(), env.now(), {})) {
+        std::ofstream(std::string(out) + "/" + f.name, std::ios::binary) << f.bytes;
+      }
+    }
+    refresh = LoadLink(env.link_path)->refresh_token;
   }
   auto revoke = std::make_shared<RevokeJob>(origin, refresh, std::nullopt, log_folder);
   Adopt(revoke);

@@ -68,6 +68,49 @@ static bool PolarWinPilot2XCSoar(double (&dPOLARV)[3], double (&dPOLARW)[3],
   return false;
 }
 
+/**
+ * Opens the polar a profile names, as the polar loader does; szFile receives the path it found.
+ * polar_name can be :
+ *   1 - absolute path
+ *   2 - relative path to external directory ( LocalPath )
+ *   3 - retlative path to external directory but with old filename ( migration from V5 or older )
+ *   4 - relative path to system directory
+ *
+ * it's important to try in this order.
+ * in worst case we try to open file 4 time, but timing is not important here.
+ */
+zzip_file_stream OpenPolarFile(const TCHAR* polar_name, TCHAR* szFile) {
+    tstring str (polar_name);
+    lk::strcpy(szFile, str.c_str(), MAX_PATH);
+    zzip_file_stream stream(szFile, "rt");
+    if(!stream) {
+        // failed to open absolute. try LocalPath
+        LocalPath(szFile, MAX_PATH, _T(LKD_POLARS), str.c_str());
+        stream = zzip_file_stream(szFile, "rt");
+    }
+    if(!stream){
+        // failed to open Local. try with converted file name to new file name.
+        // polar file name can be an old name, convert to new name and retry.
+        bool bRetry = false;
+        const TCHAR strReplace[] = _T(" ()");
+        for(std::size_t found = str.find_first_of(strReplace); found!=std::string::npos; found=str.find_first_of(strReplace,found+1)) {
+          str[found]=_T('_');
+          bRetry = true; // only retry if file name change.
+        }
+
+        if(bRetry) {
+            LocalPath(szFile, MAX_PATH, _T(LKD_POLARS), str.c_str());
+            stream = zzip_file_stream(szFile, "rt");
+        }
+    }
+    if(!stream) {
+        // all previous failed. try SystemPath
+        SystemPath(szFile, MAX_PATH, _T(LKD_SYS_POLAR), str.c_str());
+        stream = zzip_file_stream(szFile, "rt");
+    }
+    return stream;
+}
+
 bool ReadWinPilotPolar(void) {
 
   TCHAR	szFile[MAX_PATH] = TEXT("\0");
@@ -98,45 +141,7 @@ bool ReadWinPilotPolar(void) {
         lk::strcpy(szPolarFile,_T(LKD_DEFAULT_POLAR));
     }
 
-    /**
-     * szPolarFile can be :
-     *   1 - absolute path
-     *   2 - relative path to external directory ( LocalPath )
-     *   3 - retlative path to external directory but with old filename ( migration from V5 or older )
-     *   4 - relative path to system directory
-     *
-     * it's important to try in this order.
-     * in worst case we try to open file 4 time, but timing is not important here.
-     */
-
-    tstring str (szPolarFile);
-    lk::strcpy(szFile, str.c_str());
-    zzip_file_stream stream(szFile, "rt");
-    if(!stream) {
-        // failed to open absolute. try LocalPath
-        LocalPath(szFile, _T(LKD_POLARS), str.c_str());
-        stream = zzip_file_stream(szFile, "rt");
-    }
-    if(!stream){
-        // failed to open Local. try with converted file name to new file name.
-        // polar file name can be an old name, convert to new name and retry.
-        bool bRetry = false;
-        const TCHAR strReplace[] = _T(" ()");
-        for(std::size_t found = str.find_first_of(strReplace); found!=std::string::npos; found=str.find_first_of(strReplace,found+1)) {
-          str[found]=_T('_');
-          bRetry = true; // only retry if file name change.
-        }
-
-        if(bRetry) {
-            LocalPath(szFile,_T(LKD_POLARS), str.c_str());
-            stream = zzip_file_stream(szFile, "rt");
-        }
-    }
-    if(!stream) {
-        // all previous failed. try SystemPath
-        SystemPath(szFile, _T(LKD_SYS_POLAR), str.c_str());
-        stream = zzip_file_stream(szFile, "rt");
-    }
+    zzip_file_stream stream = OpenPolarFile(szPolarFile, szFile);
 
     StartupStore(_T(". Loading polar file <%s>%s"),szFile,NEWLINE);
     if (stream) {

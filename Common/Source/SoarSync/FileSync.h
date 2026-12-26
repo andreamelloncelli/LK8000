@@ -36,7 +36,16 @@ struct FileKind {
   // the closed files of the folder, with their hashes (FlightIndex.h)
   std::function<std::vector<FlightFile>(const std::string& folder, HashCache& cache, int64_t now,
                                         const ScanOptions& options)> scan;
+  // the wire names each file: (name, hash) pairs in the check, X-Soar-Name on upload, a state entry per
+  // name and content (aircraft.md); false for flights, which go by content only
+  bool named = false;
 };
+
+// The key of a file in its kind's state: the hash, or for a named kind a hash of name and hash.
+std::string StateKey(const FileKind& kind, const FlightFile& file);
+
+// A name for X-Soar-Name: UTF-8, every byte but A-Z a-z 0-9 - . _ ~ as %XX.
+std::string PercentEncode(std::string_view text);
 
 struct SyncEnv {
   const FileKind* kind = nullptr;  // what is sent; required
@@ -60,6 +69,8 @@ struct SyncEnv {
   int gzip_level = 6;           // 1 on e-readers
   bool whole_archive = false;   // by hand: older files too, every file checked again, on Wi-Fi
   int64_t budget_s = 60;        // automatic runs: the rest at the next run
+  // shared by the kinds of one job, so the token is refreshed once; never logged
+  std::string* access = nullptr;
 };
 
 struct SyncReport {
@@ -72,11 +83,16 @@ struct SyncReport {
   bool disconnected = false;  // the server no longer knows this device: the link was forgotten
   std::string stopped_by;     // why the run ended early, for the screen and the log
   std::string note;           // shown with the result, but not a stop ("older flights wait for Wi-Fi")
+  bool scope_refused = false;  // the token may not send this kind: pair again
 };
 
 // One run; never throws. Link and state files are changed only under SyncFilesMutex(), shared with
 // ForgetSyncState, so a disconnect or a new pairing always wins over a running job.
 SyncReport RunSync(SyncEnv& env);
+
+// The kinds of one job, in order (flights first): each its own state and answers; the next kind runs unless
+// the job was stopped or discarded, or the device is no longer connected. One report per kind, in order.
+std::vector<SyncReport> RunKinds(const std::vector<SyncEnv*>& kinds);
 
 // Every change to the link file or a state file, by a job or by the panel, happens under this lock.
 std::mutex& SyncFilesMutex();

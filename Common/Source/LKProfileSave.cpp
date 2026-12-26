@@ -15,6 +15,7 @@
 #include "Tracking/Tracking.h"
 #include "Settings/write.h"
 #include "utils/printf.h"
+#include "SoarSync/FlightSync.h"
 
 extern bool CommandResolution;
 
@@ -414,6 +415,10 @@ void LKAircraftSave(const TCHAR *szFile) {
   write_settings(szRegistryAircraftRego, AircraftRego_Config);
   write_settings(szRegistryCompetitionClass, CompetitionClass_Config);
   write_settings(szRegistryCompetitionID, CompetitionID_Config);
+#ifndef UNICODE
+  // Soar Studio: the saved aircraft goes at least 61 s later, once settled, never in flight
+  soarsync::RequestSyncAfterLanding(static_cast<int64_t>(time(nullptr)) + 61);
+#endif
 }
 
 

@@ -17,11 +17,13 @@
 #include <zlib.h>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
 #include "DevicePairing.h"
+#include "AircraftSync.h"
 #include "FlightSync.h"
 #include "TokenStore.h"
 #include "utils/hmac_sha2.h"
@@ -49,6 +51,29 @@ struct FakeServer {
   std::string upload_error;
   long retry_after = 0;
   bool answer_early = false;               // with upload_status: answer after the first piece, as a real server does
+  // aircraft (aircraft.md, The wire): name -> content kept per device; a flights:write token is refused
+  std::string scope = "files:write";
+  std::map<std::string, std::string> aircraft;  // name -> bytes
+
+  static std::string PercentDecode(const std::string& text) {
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i) {
+      if (text[i] == '%' && i + 2 < text.size()) {
+        out.push_back(static_cast<char>(std::stoi(text.substr(i + 1, 2), nullptr, 16)));
+        i += 2;
+      } else {
+        out.push_back(text[i]);
+      }
+    }
+    return out;
+  }
+
+  HttpAnswer Refused() const {
+    HttpAnswer a;
+    a.status = 403;
+    a.body = nlohmann::json{{"error", "insufficient_scope"}, {"message", "pair again"}}.dump();
+    return a;
+  }
 
   HttpCall Call() {
     return [this](const std::string& url, const std::vector<std::string>& headers, const std::string& body,
@@ -66,6 +91,23 @@ struct FakeServer {
         refresh = Token("r", ++generation);  // rotated
         a.status = 200;
         a.body = nlohmann::json{{"access_token", Token("a", generation)}, {"refresh_token", refresh}, {"account_name", "Pilot"}}.dump();
+        return a;
+      }
+      if (url.find(kAircraftCheckPath) != std::string::npos) {
+        calls.push_back("aircraft check");
+        if (scope != "files:write") {
+          return Refused();
+        }
+        auto json = nlohmann::json::parse(body);
+        nlohmann::json missing = nlohmann::json::array();
+        for (const auto& f : json["files"]) {
+          auto it = aircraft.find(f["name"].get<std::string>());
+          if (it == aircraft.end() || Sha256Hex(it->second) != f["sha256"].get<std::string>()) {
+            missing.push_back(f);
+          }
+        }
+        a.status = 200;
+        a.body = nlohmann::json{{"missing", missing}}.dump();
         return a;
       }
       if (url.find(kCheckPath) != std::string::npos) {
@@ -88,16 +130,40 @@ struct FakeServer {
 
   // Drains the streamed body in small pieces, unzips it, and checks it against the announced hash, as Soar Studio does.
   UploadCall Upload() {
-    return [this](const std::string&, const std::vector<std::string>& headers, const BodyReader& body, const std::string&,
+    return [this](const std::string& url, const std::vector<std::string>& headers, const BodyReader& body, const std::string&,
                   long) {
       HttpAnswer a;
       std::string sha;
+      std::string name;
       bool gzip = false;
       for (const auto& h : headers) {
         if (h.rfind("X-Soar-Sha256: ", 0) == 0) {
           sha = h.substr(15);
         }
+        if (h.rfind("X-Soar-Name: ", 0) == 0) {
+          name = PercentDecode(h.substr(13));
+        }
         gzip = gzip || h == "Content-Encoding: gzip";
+      }
+      if (url.size() >= kAircraftUploadPath.size() && url.compare(url.size() - kAircraftUploadPath.size(), std::string::npos, kAircraftUploadPath) == 0) {
+        std::string bytes;
+        char piece[1000];
+        for (long n; (n = body(piece, sizeof(piece))) > 0;) {
+          bytes.append(piece, static_cast<size_t>(n));
+        }
+        calls.push_back("aircraft upload " + name);
+        upload_headers.push_back(headers);
+        if (scope != "files:write") {
+          return Refused();
+        }
+        if (name.empty() || Sha256Hex(bytes) != sha) {
+          a.status = name.empty() ? 400 : 422;
+          return a;
+        }
+        const bool same = aircraft.count(name) && aircraft[name] == bytes;
+        aircraft[name] = bytes;
+        a.status = same ? 200 : 201;
+        return a;
       }
       std::string bytes;
       char piece[1000];
