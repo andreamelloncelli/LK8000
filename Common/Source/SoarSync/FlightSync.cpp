@@ -345,6 +345,7 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     return report;
   }
   // The whole archive, every file checked again: by hand, or by itself every 90 days; on Wi-Fi only.
+  // By itself it never sends an older flight for the first time: only the pilot asks for that (rule 6).
   const bool wants_archive = env.whole_archive || start - state.full_check >= kFullCheckEveryS;
   const bool archive = wants_archive && env.on_wifi();
   const bool by_hand = archive && env.whole_archive;
@@ -371,15 +372,28 @@ SyncReport RunSyncImpl(SyncEnv& env) {
   }
 
   // pending files; on a whole check the sent ones too, so a file the server lost goes again (rule 8)
+  const auto is_new = [&state](const FlightFile& f) {
+    return f.mtime >= state.since && state.Get(f.sha256).kind == SyncState::Kind::Pending;
+  };
   std::vector<FlightFile> pending;
+  int waiting = 0;  // wanted, but failed too often to be tried now
   for (const auto& f : files) {
     const auto e = state.Get(f.sha256);
-    const bool due = archive || e.next_try <= start;
-    const bool wanted = e.kind == SyncState::Kind::Pending || (archive && e.kind == SyncState::Kind::Confirmed);
-    if (wanted && due) {
+    const bool wanted = is_new(f) || (archive && e.kind == SyncState::Kind::Confirmed) ||
+                        (by_hand && e.kind == SyncState::Kind::Pending);
+    if (!wanted) {
+      continue;
+    }
+    if (by_hand || e.next_try <= start) {
       pending.push_back(f);
+    } else {
+      ++waiting;
     }
   }
+  // every file had its turn: the next whole check in 90 days, or in a day while some file still fails
+  const auto whole_check_done = [&](bool all_well) {
+    state.full_check = all_well ? start : start - kFullCheckEveryS + kMaxWaitS;
+  };
   if (env.whole_archive && !archive) {
     report.note = "older flights wait for Wi-Fi";
     Line(env, "whole archive asked on a metered network: new flights only");
@@ -387,7 +401,7 @@ SyncReport RunSyncImpl(SyncEnv& env) {
   if (pending.empty()) {
     report.nothing_to_do = true;
     if (archive) {
-      state.full_check = start;
+      whole_check_done(waiting == 0);
     }
     save();
     return report;  // nothing pending: no network at all
@@ -453,6 +467,15 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     const bool stopped_early = !report.stopped_by.empty();
     if (ending() || stopped_early || (!by_hand && env.now() - start > env.budget_s)) {
       report.left += 1;
+      continue;
+    }
+    // asked again before each file: the phone may have left the Wi-Fi since the run started
+    if (archive && !is_new(f) && !env.on_wifi()) {
+      report.left += 1;
+      if (report.note.empty()) {
+        report.note = "older flights wait for Wi-Fi";
+        Line(env, "the network is metered now: new flights only");
+      }
       continue;
     }
     if (env.progress) {
@@ -556,8 +579,8 @@ SyncReport RunSyncImpl(SyncEnv& env) {
       Line(env, f.name + ": not enough memory");
     }
   }
-  if (archive && report.left == 0 && report.failed == 0 && report.stopped_by.empty()) {
-    state.full_check = start;  // every file checked: the next whole check in 90 days
+  if (archive && report.left == 0 && report.stopped_by.empty()) {
+    whole_check_done(report.failed == 0 && waiting == 0);
   }
   if (!report.disconnected) {
     save();
@@ -1487,6 +1510,72 @@ TEST_CASE("SoarSync flight sync" * doctest::skip(kSyncTestsOnDevice)) {
     clock += 3600;
     CHECK(RunSync(env).nothing_to_do);  // the next whole check is 90 days later
     CHECK(server.calls.empty());
+  }
+
+  SUBCASE("the 90-day check never sends older flights the pilot has not asked to send") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    f.Flight("old.igc", "Aold\r\n", kNow - 7200);
+    Pair(f, kNow - 3600);
+    f.Flight("new.igc", "Anew\r\n", kNow - 600);
+    SyncEnv env = Env(f, server, &clock);
+    CHECK(RunSync(env).sent == 1);
+    server.stored.clear();
+    clock = kNow + kFullCheckEveryS + 10;
+    CHECK(RunSync(env).sent == 1);  // only the one it had sent
+    CHECK(server.stored == std::set<std::string>{FakeServer::Sha256Hex("Anew\r\n")});
+    // sent by hand once, the older flight is looked after like the others
+    env.whole_archive = true;
+    CHECK(RunSync(env).sent == 1);
+    env.whole_archive = false;
+    server.stored.clear();
+    clock += kFullCheckEveryS + 10;
+    CHECK(RunSync(env).sent == 2);
+  }
+
+  SUBCASE("when Wi-Fi goes during the whole archive, only the new flights still go") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    f.Flight("old1.igc", "Aold1\r\n", kNow - 7200);
+    f.Flight("old2.igc", "Aold2\r\n", kNow - 7300);
+    Pair(f, kNow - 3600);
+    f.Flight("new1.igc", "Anew1\r\n", kNow - 600);
+    f.Flight("new2.igc", "Anew2\r\n", kNow - 700);
+    SyncEnv env = Env(f, server, &clock);
+    env.whole_archive = true;
+    env.on_wifi = [&server] { return server.stored.empty(); };  // lost after the first upload
+    SyncReport r = RunSync(env);
+    CHECK(r.sent == 2);
+    CHECK(r.left == 2);
+    CHECK(r.failed == 0);
+    CHECK(r.note == "older flights wait for Wi-Fi");
+    CHECK(server.stored.count(FakeServer::Sha256Hex("Anew2\r\n")) == 1);
+    env.on_wifi = [] { return true; };
+    CHECK(RunSync(env).sent == 2);  // the older ones, back on Wi-Fi
+  }
+
+  SUBCASE("a file that keeps failing does not repeat the 90-day check at every run") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    Pair(f, kNow - 3600);
+    f.Flight("a.igc", "Aa\r\n", kNow - 600);
+    SyncEnv env = Env(f, server, &clock);
+    CHECK(RunSync(env).sent == 1);
+    server.stored.clear();  // the server lost it, and now refuses it for a reason of its own
+    server.upload_status = 409;
+    clock = kNow + kFullCheckEveryS + 10;
+    CHECK(RunSync(env).failed == 1);
+    server.calls.clear();
+    clock += 3600;
+    CHECK(RunSync(env).nothing_to_do);
+    CHECK(server.calls.empty());
+    // tried again a day later, and settled when the server takes it
+    clock += 86400;
+    server.upload_status = 0;
+    CHECK(RunSync(env).sent == 1);
   }
 
   SUBCASE("a file changed after it was hashed is not stored as it was") {

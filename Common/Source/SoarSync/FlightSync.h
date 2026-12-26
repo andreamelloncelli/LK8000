@@ -8,8 +8,8 @@
 // following the device rules of Soar Studio's flight-sync spec: hash once, ask which are missing, upload only
 // those, newest first, one at a time, gzip, back off. Runs in a background job, never in flight.
 // Files go in 64 KB pieces, compressed on the fly, never whole in memory. "Send flights" sends the whole archive
-// and checks every file again, only on Wi-Fi (on mobile data it sends the new flights only); an automatic run
-// on Wi-Fi does the same every 90 days. Not as the spec asks: a new file is always checked before it is uploaded;
+// and checks every file again, only on Wi-Fi (on mobile data it sends the new flights only); every 90 days an
+// automatic run on Wi-Fi checks again the files already sent, and never sends an older one on its own. Not as the spec asks: a new file is always checked before it is uploaded;
 // a file whose time is before the pairing (a device clock reset to an old date) goes only with "Send flights".
 
 #ifndef SOARSYNC_FLIGHTSYNC_H
@@ -82,7 +82,8 @@ class SyncState {
 
   int64_t since = 0;       // automatic runs send files recorded from this time; older ones by hand
   int64_t next_run = 0;    // no automatic run before (Retry-After, a full server)
-  int64_t full_check = 0;  // the last time every file was checked again with the server (rule 8)
+  int64_t full_check = 0;  // the last time every file was checked again with the server (rule 8); set back
+                           // so the next check is a day away while some file still fails
 
  private:
   std::map<std::string, Entry> entries;
