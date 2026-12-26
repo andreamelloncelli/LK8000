@@ -39,6 +39,8 @@ struct FileKind {
   // the wire names each file: (name, hash) pairs in the check, X-Soar-Name on upload, a state entry per
   // name and content (aircraft.md); false for flights, which go by content only
   bool named = false;
+  // how long a full account or server (507) stops this kind: a day for flights, the normal back-off for aircraft
+  int64_t full_wait_s = kMaxWaitS;
 };
 
 // The key of a file in its kind's state: the hash, or for a named kind a hash of name and hash.

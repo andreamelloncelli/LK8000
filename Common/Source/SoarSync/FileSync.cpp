@@ -262,7 +262,9 @@ SyncReport RunSyncImpl(SyncEnv& env) {
         hashes.push_back(pending[i].sha256);
       }
     }
-    const std::string body = nlohmann::json{{kind.named ? "files" : "hashes", hashes}}.dump();
+    // names are checked at the scan; a byte that is not UTF-8 is replaced rather than ending the run
+    const std::string body =
+        nlohmann::json{{kind.named ? "files" : "hashes", hashes}}.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
     HttpAnswer a = env.http(env.origin + std::string(kind.check_path), Bearer(access), body, "application/json", kSmallTimeoutS);
     Line(env, "check " + std::to_string(hashes.size()) + " -> status " + std::to_string(a.status));
     if (a.status == 200) {
@@ -419,7 +421,7 @@ SyncReport RunSyncImpl(SyncEnv& env) {
         Stop(state, a, start, 60, report, "the server is busy");
       } else if (a.status == 507) {
         Failed(state, key, start, report);
-        Stop(state, a, start, kMaxWaitS, report, "the account or the server is full");
+        Stop(state, a, start, kind.full_wait_s, report, "the account or the server is full");
       } else if (report.disconnected) {
         report.left += 1;
       } else if (ScopeRefused(a.status, error)) {

@@ -13,6 +13,8 @@
 #ifndef UNICODE
 
 #include <sys/stat.h>
+#include <climits>
+#include <cstdlib>
 #include <algorithm>
 #include <cctype>
 #include <fstream>
@@ -71,6 +73,23 @@ std::optional<std::string> ReadLkPolar(const std::string& value) {
   if (!stream) {
     return std::nullopt;
   }
+  // a profile may name any path: never one in the folder of the link and tokens (Fable, final check 2)
+  std::string private_dir = PrivatePath("x");
+  private_dir = private_dir.empty() ? std::string() : private_dir.substr(0, private_dir.size() - 2);
+  char real_dir[PATH_MAX];
+  char real_found[PATH_MAX];
+  if (!private_dir.empty() && realpath(private_dir.c_str(), real_dir)) {
+    private_dir = real_dir;
+  }
+  const std::string resolved = realpath(found, real_found) ? std::string(real_found) : std::string(found);
+#ifdef ANDROID
+  constexpr bool kWholeTree = true;
+#else
+  constexpr bool kWholeTree = false;
+#endif
+  if (InsidePrivateFolder(resolved, private_dir, kWholeTree)) {
+    return std::nullopt;
+  }
   std::istream in(&stream);
   std::string bytes;
   char piece[4096];
@@ -114,16 +133,86 @@ bool ValidAircraftName(const std::string& name) {
   if (name.empty() || name == "." || name == "..") {
     return false;
   }
+  // well-formed UTF-8 (no overlong form, surrogate or code point past U+10FFFF), as the server decodes it
   size_t characters = 0;
-  for (unsigned char c : name) {
-    if (c < 0x20 || c == 0x7F || c == '/' || c == '\\') {
+  for (size_t i = 0; i < name.size();) {
+    const auto byte = [&name](size_t at) { return static_cast<unsigned char>(name[at]); };
+    const unsigned char c = byte(i);
+    uint32_t cp = 0;
+    size_t more = 0;
+    if (c < 0x80) {
+      cp = c;
+    } else if (c >= 0xC2 && c <= 0xDF) {
+      cp = c & 0x1F;
+      more = 1;
+    } else if (c >= 0xE0 && c <= 0xEF) {
+      cp = c & 0x0F;
+      more = 2;
+    } else if (c >= 0xF0 && c <= 0xF4) {
+      cp = c & 0x07;
+      more = 3;
+    } else {
       return false;
     }
-    if ((c & 0xC0) != 0x80) {
-      ++characters;  // UTF-8: continuation bytes are not characters
+    if (i + more >= name.size() && more > 0) {
+      return false;  // cut short
     }
+    for (size_t k = 1; k <= more; ++k) {
+      if ((byte(i + k) & 0xC0) != 0x80) {
+        return false;
+      }
+      cp = (cp << 6) | (byte(i + k) & 0x3F);
+    }
+    if ((more == 2 && cp < 0x800) || (more == 3 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp <= 0xDFFF)) {
+      return false;
+    }
+    // control characters, C0, DEL and C1, and the two folder separators
+    if (cp < 0x20 || (cp >= 0x7F && cp <= 0x9F) || cp == '/' || cp == '\\') {
+      return false;
+    }
+    ++characters;
+    i += more + 1;
   }
   return characters <= 100;
+}
+
+bool LooksLikePolar(const std::string& bytes) {
+  std::istringstream in(bytes);
+  std::string line;
+  while (std::getline(in, line)) {
+    const size_t start = line.find_first_not_of(" \t\r");
+    if (start == std::string::npos || line[start] == '*') {
+      continue;
+    }
+    line = line.substr(0, line.find("//"));
+    std::istringstream fields(line);
+    std::string field;
+    int count = 0;
+    while (std::getline(fields, field, ',')) {
+      const size_t a = field.find_first_not_of(" \t\r");
+      const size_t b = field.find_last_not_of(" \t\r");
+      if (a == std::string::npos) {
+        return false;
+      }
+      const std::string number = field.substr(a, b - a + 1);
+      char* end = nullptr;
+      std::strtod(number.c_str(), &end);
+      if (end != number.c_str() + number.size()) {
+        return false;
+      }
+      ++count;
+    }
+    return count == 8 || count == 9;  // only the first data line counts, as LK8000 reads it
+  }
+  return false;
+}
+
+bool InsidePrivateFolder(const std::string& path, const std::string& private_dir, bool whole_tree) {
+  if (private_dir.empty() || path.size() <= private_dir.size() + 1 || path.compare(0, private_dir.size(), private_dir) != 0 ||
+      path[private_dir.size()] != '/') {
+    return false;
+  }
+  return whole_tree || path.find('/', private_dir.size() + 1) == std::string::npos;
 }
 
 std::vector<FlightFile> ScanAircraft(const std::string& folder, int64_t now, const PolarReader& read_polar,
@@ -177,8 +266,8 @@ std::vector<FlightFile> ScanAircraft(const std::string& folder, int64_t now, con
       continue;  // no polar, a name the server would refuse, or already sent for another profile
     }
     auto polar = read_polar ? read_polar(value) : std::nullopt;
-    if (!polar || polar->size() > kMaxAircraftBytes) {
-      continue;  // not found: the profile goes without it, and the site says so
+    if (!polar || polar->size() > kMaxAircraftBytes || !LooksLikePolar(*polar)) {
+      continue;  // not found, or not a polar: the profile goes without it, and the site says so
     }
     FlightFile p;
     p.name = polar_name;
@@ -199,7 +288,7 @@ const FileKind& AircraftKind() {
       [](const std::string& folder, HashCache&, int64_t now, const ScanOptions& options) {
         return ScanAircraft(folder, now, ReadLkPolar, options);
       },
-      true};
+      true, 300};  // a full account: the normal back-off, so a replaced profile is not blocked for a day
   return kind;
 }
 
@@ -277,6 +366,13 @@ TEST_CASE("SoarSync aircraft" * doctest::skip(kSyncTestsOnDevice)) {
     CHECK_FALSE(ValidAircraftName(".."));
     CHECK_FALSE(ValidAircraftName("a\tb.acf"));
     CHECK_FALSE(ValidAircraftName("a/b.acf"));
+    // the server's rule: well-formed UTF-8, no C1 control (Fable, final check 1)
+    CHECK(ValidAircraftName("\xe2\x82\xac.acf"));
+    CHECK_FALSE(ValidAircraftName("bad\xff.acf"));
+    CHECK_FALSE(ValidAircraftName("cut\xc3"));
+    CHECK_FALSE(ValidAircraftName("long\xc0\xaf.acf"));
+    CHECK_FALSE(ValidAircraftName("c1\xc2\x85.acf"));
+    CHECK_FALSE(ValidAircraftName("sur\xed\xa0\x80.acf"));
     CHECK(PercentEncode("Test 15m.plr") == "Test%2015m.plr");
     CHECK(PercentEncode("\xc3\xa9/%") == "%C3%A9%2F%25");
   }
@@ -322,6 +418,72 @@ TEST_CASE("SoarSync aircraft" * doctest::skip(kSyncTestsOnDevice)) {
     CHECK(r.sent == 1);
     CHECK(h.server.aircraft["Test 15.acf"] == changed);
     CHECK(h.Calls("aircraft upload Test 15m.plr") == 1);  // the polar did not change: not sent again
+  }
+
+  SUBCASE("a file name that is not UTF-8 or has a C1 control is skipped; the others still go") {
+    Hangar h;
+    Pair(h.f, kNow - 3600);
+    h.Profile("Test 15.acf", kProfile, kNow - 600);
+    h.Profile("bad\xff.acf", "PolarFile1=\"x.plr\"\r\n", kNow - 600);
+    h.Profile("c1\xc2\x85.acf", "PolarFile1=\"x.plr\"\r\n", kNow - 600);
+    h.Profile("P.acf", "PolarFile1=\"p\xc2\x85.plr\"\r\n", kNow - 600);
+    h.polars["p\xc2\x85.plr"] = kPolar;
+    SyncEnv env = h.AircraftEnv();
+    const SyncReport r = RunSync(env);
+    CHECK(r.stopped_by.empty());
+    CHECK(r.sent == 3);  // Test 15.acf, its polar and P.acf without its polar
+    CHECK(h.server.aircraft.size() == 3);
+  }
+
+  SUBCASE("only a polar goes as a polar: never the link file or another text (Fable, final check 2)") {
+    Hangar h;
+    Pair(h.f, kNow - 3600);
+    const std::string link_text = "{\"refresh_token\":\"" + Token("r", 0) + "\"}";
+    h.polars["soarsync-link.json"] = link_text;
+    h.polars["notes.plr"] = "* a note\r\nnot, a, polar\r\n";
+    h.polars["LS.plr"] = "* shipped\r\n325, 185,  70, -0.51, 115, -0.85, 173, -2.00, 10.5   // BestLD42.5\r\n";
+    h.Profile("Link.acf", "PolarFile1=\"" + h.f.dir + "/soarsync-link.json\"\r\n", kNow - 600);
+    h.Profile("Notes.acf", "PolarFile1=\"notes.plr\"\r\n", kNow - 600);
+    h.Profile("LS.acf", "PolarFile1=\"LS.plr\"\r\n", kNow - 600);
+    SyncEnv env = h.AircraftEnv();
+    const SyncReport r = RunSync(env);
+    CHECK(r.sent == 4);  // three profiles and the one real polar
+    CHECK(h.server.aircraft.count("soarsync-link.json") == 0);
+    CHECK(h.server.aircraft.count("notes.plr") == 0);
+    CHECK(h.server.aircraft.count("LS.plr") == 1);
+    for (const auto& [name, bytes] : h.server.aircraft) {
+      CHECK(bytes.find(Token("r", 0)) == std::string::npos);
+    }
+    CHECK(LooksLikePolar(kPolar));
+    CHECK(LooksLikePolar("325,100,80,-0.6,120,-0.95,160,-1.8\n"));
+    CHECK_FALSE(LooksLikePolar(link_text));
+    CHECK_FALSE(LooksLikePolar("1,2,3\n"));
+    CHECK_FALSE(LooksLikePolar("* only comments\n"));
+    CHECK_FALSE(LooksLikePolar(""));
+    // the private folder: on Linux the LK8000 home holds the link next to the _Polars folder
+    CHECK(InsidePrivateFolder("/home/lk/LK8000/soarsync-link.json", "/home/lk/LK8000", false));
+    CHECK_FALSE(InsidePrivateFolder("/home/lk/LK8000/_Polars/A.plr", "/home/lk/LK8000", false));
+    CHECK(InsidePrivateFolder("/data/app/files/x/y.plr", "/data/app/files", true));
+    CHECK_FALSE(InsidePrivateFolder("/data/app/filesX/y.plr", "/data/app/files", true));
+    CHECK_FALSE(InsidePrivateFolder("/sdcard/LK8000/_Polars/A.plr", "", true));
+  }
+
+  SUBCASE("a full account stops aircraft for the normal back-off, not a day (Fable, final check 3)") {
+    Hangar h;
+    Pair(h.f, kNow - 3600);
+    h.Profile("Test 15.acf", kProfile, kNow - 600);
+    SyncEnv env = h.AircraftEnv();
+    env.upload = [&h](const std::string& url, const std::vector<std::string>& hd, const BodyReader& b,
+                      const std::string& t, long s) {
+      HttpAnswer a = h.server.Upload()(url, hd, b, t, s);
+      a.status = 507;
+      return a;
+    };
+    RunSync(env);
+    SyncState state;
+    REQUIRE(state.Load(env.state_path));
+    CHECK(state.next_run <= kNow + 300 + 30);
+    CHECK(state.next_run >= kNow + 300);
   }
 
   SUBCASE("a polar not found, shared by two profiles, or with a bad name") {

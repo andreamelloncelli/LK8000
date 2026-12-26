@@ -38,6 +38,13 @@ std::string BaseName(const std::string& path);
 // A name the server takes: 1 to 100 characters, not "." or "..", no '/', '\' or control character.
 bool ValidAircraftName(const std::string& name);
 
+// The first line that is not a comment reads as a polar: 8 or 9 comma-separated numbers (text after "//"
+// dropped, as some shipped polars carry a note there). Anything else is never sent as a polar.
+bool LooksLikePolar(const std::string& bytes);
+// A resolved polar path in the folder holding LK8000's private files (the link, the tokens): never sent.
+// whole_tree: the private folder holds nothing but private files (Android), so anything below it counts.
+bool InsidePrivateFolder(const std::string& path, const std::string& private_dir, bool whole_tree);
+
 // The settled profiles (*.acf, any case) of the folder, and the polars they name, read into memory.
 std::vector<FlightFile> ScanAircraft(const std::string& folder, int64_t now, const PolarReader& read_polar,
                                      const ScanOptions& options = {});
