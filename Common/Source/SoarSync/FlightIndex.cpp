@@ -210,7 +210,7 @@ std::vector<FlightFile> ScanFlights(const std::string& folder, HashCache& cache,
     if (!sha) {
       continue;
     }
-    FlightFile f{name, size, mtime, *sha};
+    FlightFile f{name, size, mtime, *sha, false, {}};
     cache.Put(f);
     out.push_back(f);
     ++count;
@@ -253,7 +253,7 @@ TEST_CASE("SoarSync flight index") {
   SUBCASE("cache round trip, change detection and bad lines") {
     HashCache cache;
     const std::string hash(64, 'a');
-    cache.Put({"a.igc", 10, 100, hash});
+    cache.Put({"a.igc", 10, 100, hash, false, {}});
     HashCache again;
     again.Parse(cache.Serialise() + "broken line\nb.igc\tx\t1\t" + hash + "\nc.igc\t1\t1\tnothex\n");
     CHECK(again.Size() == 1);
