@@ -25,6 +25,9 @@ namespace NetUtil {
 
     gcc_pure
     int getNetState(JNIEnv *env);
+
+    /** 1: the active network is metered (mobile data), 0: it is not (Wi-Fi), -1: unknown. */
+    int isMetered(JNIEnv *env);
 }
 
 #endif // _ANDROID_NETUTIL_H_

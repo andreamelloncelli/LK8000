@@ -46,6 +46,21 @@ final class NetUtil {
       context.getSystemService(Context.CONNECTIVITY_SERVICE);
   }
 
+  /**
+   * 1 when the active network is metered (mobile data, a hotspot), 0 when it is not (Wi-Fi), -1 when unknown.
+   * Soar Studio sync sends the whole flight archive only on a network that is not metered.
+   */
+  public static int isMetered() {
+    if (cm == null)
+      return -1;
+    try {
+      return cm.isActiveNetworkMetered() ? 1 : 0;
+    } catch (Exception e) {
+      Log.d(TAG, "ConnectivityManager failed", e);
+      return -1;
+    }
+  }
+
   public static int getNetState() {
     if (cm == null)
       return STATE_UNKNOWN;

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <memory>
@@ -32,6 +33,10 @@
 #include "utils/hmac_sha2.h"
 #include "../../Header/Defines.h"
 #include "LocalPath.h"
+#ifdef ANDROID
+#include "Android/NetUtil.h"
+#include "Java/Global.hxx"
+#endif
 
 namespace soarsync {
 
@@ -69,37 +74,142 @@ bool LooksLikeToken(const std::string& token, std::string_view prefix) {
                      [](char c) { return IsAsciiAlnum(c) || c == '-' || c == '_'; });
 }
 
-std::string Sha256Bytes(const std::string& bytes) {
-  sha256_ctx ctx;
-  sha256_init(&ctx);
-  sha256_update(&ctx, reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<unsigned int>(bytes.size()));
-  unsigned char digest[SHA256_DIGEST_SIZE];
-  sha256_final(&ctx, digest);
-  return ToHex(digest, SHA256_DIGEST_SIZE);
-}
+constexpr size_t kPiece = 64 * 1024;
 
-enum class Read { Ok, Unreadable, TooLarge };
+// A file sent piece by piece (64 KB), compressed on the fly when `level` > 0, hashed as it is read. Memory: two
+// buffers and the deflate state, whatever the file's size. Its `Reader` is what the transport pulls from.
+class FileStream {
+ public:
+  FileStream(const std::string& path, int level, uint64_t cap) : cap(cap), zip(level > 0) {
+    struct stat st = {};
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+      return;
+    }
+    if (static_cast<uint64_t>(st.st_size) > cap) {
+      too_large = true;
+      return;
+    }
+    file = std::fopen(path.c_str(), "rb");
+    if (file && zip) {
+      // 16 + 13: a gzip header and an 8 KB window; memLevel 6 keeps memory small on e-readers
+      zip_ready = deflateInit2(&z, level, Z_DEFLATED, 16 + 13, 6, Z_DEFAULT_STRATEGY) == Z_OK;
+      if (!zip_ready) {
+        std::fclose(file);
+        file = nullptr;
+      }
+    }
+    sha256_init(&ctx);
+  }
+  ~FileStream() {
+    if (zip_ready) {
+      deflateEnd(&z);
+    }
+    if (file) {
+      std::fclose(file);
+    }
+  }
+  FileStream(const FileStream&) = delete;
+  FileStream& operator=(const FileStream&) = delete;
 
-// The whole file, read into a buffer sized once from its length.
-Read ReadFile(const std::string& path, uint64_t cap, std::string& data) {
-  struct stat st = {};
-  if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
-    return Read::Unreadable;
+  bool Opened() const { return file != nullptr; }
+  bool TooLarge() const { return too_large; }
+  uint64_t RawBytes() const { return raw; }
+  uint64_t SentBytes() const { return sent; }
+  // The whole file was read and sent; only then can its bytes be compared with the hash.
+  bool Finished() const { return done && !failed; }
+  // Reading failed (a read error, or the file grew past the cap while it went).
+  bool Failed() const { return failed; }
+  // Whether the whole file went and its bytes are the ones hashed before: false when it changed meanwhile.
+  bool Matches(const std::string& sha256) {
+    if (!done || failed) {
+      return false;
+    }
+    unsigned char digest[SHA256_DIGEST_SIZE];
+    sha256_final(&ctx, digest);
+    return ToHex(digest, SHA256_DIGEST_SIZE) == sha256;
   }
-  if (static_cast<uint64_t>(st.st_size) > cap) {
-    return Read::TooLarge;
+
+  long Read(char* buffer, size_t size) {
+    while (out_pos == out_len) {
+      if (done) {
+        return 0;
+      }
+      if (!Refill()) {
+        failed = true;
+        return -1;
+      }
+    }
+    const size_t n = std::min(size, out_len - out_pos);
+    std::memcpy(buffer, out + out_pos, n);
+    out_pos += n;
+    sent += n;
+    return static_cast<long>(n);
   }
-  std::ifstream in(path, std::ios::binary);
-  if (!in) {
-    return Read::Unreadable;
+
+ private:
+  // Reads the next piece of the file and, when compressing, deflates it; false on a read error or a file that grew
+  // past the cap.
+  bool Refill() {
+    out_pos = out_len = 0;
+    if (!zip) {
+      const size_t n = std::fread(in, 1, kPiece, file);
+      if (n == 0) {
+        done = true;
+        return !std::ferror(file);
+      }
+      if (!Take(n)) {
+        return false;
+      }
+      std::memcpy(out, in, n);
+      out_len = n;
+      return true;
+    }
+    if (z.avail_in == 0 && !in_end) {
+      const size_t n = std::fread(in, 1, kPiece, file);
+      if (std::ferror(file) || (n > 0 && !Take(n))) {
+        return false;
+      }
+      in_end = n == 0 || std::feof(file);
+      z.next_in = in;
+      z.avail_in = static_cast<uInt>(n);
+    }
+    z.next_out = out;
+    z.avail_out = static_cast<uInt>(kPiece);
+    const int result = deflate(&z, in_end ? Z_FINISH : Z_NO_FLUSH);
+    if (result == Z_STREAM_ERROR) {
+      return false;
+    }
+    out_len = kPiece - z.avail_out;
+    done = result == Z_STREAM_END;
+    return true;
   }
-  data.assign(static_cast<size_t>(st.st_size), '\0');
-  in.read(data.data(), static_cast<std::streamsize>(data.size()));
-  if (in.gcount() != static_cast<std::streamsize>(data.size()) || in.peek() != std::char_traits<char>::eof()) {
-    return Read::Unreadable;  // it changed while read: the next scan hashes it again
+
+  bool Take(size_t n) {
+    raw += n;
+    if (raw > cap) {
+      return false;
+    }
+    sha256_update(&ctx, in, static_cast<unsigned int>(n));
+    return true;
   }
-  return Read::Ok;
-}
+
+  const uint64_t cap;
+  const bool zip;
+  std::FILE* file = nullptr;
+  bool too_large = false;
+  bool zip_ready = false;
+  z_stream z = {};
+  sha256_ctx ctx = {};
+  unsigned char in[kPiece];
+  unsigned char out[kPiece];
+  size_t out_pos = 0;
+  size_t out_len = 0;
+  bool in_end = false;
+  bool done = false;
+  bool failed = false;
+  uint64_t raw = 0;
+  uint64_t sent = 0;
+};
 
 std::string ErrorOf(const std::string& body) {
   auto json = nlohmann::json::parse(body, nullptr, false);
@@ -227,16 +337,24 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     state.since = stat(env.link_path.c_str(), &st) == 0 ? static_cast<int64_t>(st.st_mtime) : start;
     save();  // before any refresh moves the link file's time
   }
+  if (state.full_check == 0) {
+    state.full_check = start;  // the first whole check is 90 days after the first run
+  }
   if (!env.whole_archive && start < state.next_run) {
     report.stopped_by = "waiting for the server";
     return report;
   }
+  // The whole archive, every file checked again: by hand, or by itself every 90 days; on Wi-Fi only.
+  // By itself it never sends an older flight for the first time: only the pilot asks for that (rule 6).
+  const bool wants_archive = env.whole_archive || start - state.full_check >= kFullCheckEveryS;
+  const bool archive = wants_archive && env.on_wifi();
+  const bool by_hand = archive && env.whole_archive;
 
   const auto ending = [&] { return env.stopped() || env.discarded(); };
   HashCache cache;
   cache.Load(env.cache_path);
   ScanOptions options;
-  options.listed_from = env.whole_archive ? INT64_MIN : state.since;
+  options.listed_from = archive ? INT64_MIN : state.since;
   options.stopped = ending;
   const std::vector<FlightFile> files = ScanFlights(env.logger_folder, cache, start, nullptr, options);
   cache.Save(env.cache_path);
@@ -245,7 +363,7 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     save();
     return report;
   }
-  if (env.whole_archive) {
+  if (archive) {
     std::vector<std::string> all;
     for (const auto& f : files) {
       all.push_back(f.sha256);
@@ -253,22 +371,44 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     state.KeepOnly(all);  // only a scan of the whole folder knows which files are gone
   }
 
+  // pending files; on a whole check the sent ones too, so a file the server lost goes again (rule 8)
+  const auto is_new = [&state](const FlightFile& f) {
+    return f.mtime >= state.since && state.Get(f.sha256).kind == SyncState::Kind::Pending;
+  };
   std::vector<FlightFile> pending;
+  int waiting = 0;  // wanted, but failed too often to be tried now
   for (const auto& f : files) {
     const auto e = state.Get(f.sha256);
-    const bool due = env.whole_archive || e.next_try <= start;
-    if (e.kind == SyncState::Kind::Pending && due) {
-      pending.push_back(f);
+    const bool wanted = is_new(f) || (archive && e.kind == SyncState::Kind::Confirmed) ||
+                        (by_hand && e.kind == SyncState::Kind::Pending);
+    if (!wanted) {
+      continue;
     }
+    if (by_hand || e.next_try <= start) {
+      pending.push_back(f);
+    } else {
+      ++waiting;
+    }
+  }
+  // every file had its turn: the next whole check in 90 days, or in a day while some file still fails
+  const auto whole_check_done = [&](bool all_well) {
+    state.full_check = all_well ? start : start - kFullCheckEveryS + kMaxWaitS;
+  };
+  if (env.whole_archive && !archive) {
+    report.note = "older flights wait for Wi-Fi";
+    Line(env, "whole archive asked on a metered network: new flights only");
   }
   if (pending.empty()) {
     report.nothing_to_do = true;
+    if (archive) {
+      whole_check_done(waiting == 0);
+    }
     save();
     return report;  // nothing pending: no network at all
   }
   std::sort(pending.begin(), pending.end(), [](const FlightFile& a, const FlightFile& b) { return a.mtime > b.mtime; });
   const int total = static_cast<int>(pending.size());
-  Line(env, std::to_string(total) + " flights pending" + (env.whole_archive ? " (whole archive)" : ""));
+  Line(env, std::to_string(total) + " flights pending" + (archive ? " (whole archive, every file checked again)" : ""));
 
   std::string access;
   if (RefreshTokens(env, state, start, access, report) != Refresh::Ok) {
@@ -324,8 +464,18 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     if (!missing.count(f.sha256)) {
       continue;
     }
-    if (ending() || !report.stopped_by.empty() || (!env.whole_archive && env.now() - start > env.budget_s)) {
+    const bool stopped_early = !report.stopped_by.empty();
+    if (ending() || stopped_early || (!by_hand && env.now() - start > env.budget_s)) {
       report.left += 1;
+      continue;
+    }
+    // asked again before each file: the phone may have left the Wi-Fi since the run started
+    if (archive && !is_new(f) && !env.on_wifi()) {
+      report.left += 1;
+      if (report.note.empty()) {
+        report.note = "older flights wait for Wi-Fi";
+        Line(env, "the network is metered now: new flights only");
+      }
       continue;
     }
     if (env.progress) {
@@ -333,37 +483,42 @@ SyncReport RunSyncImpl(SyncEnv& env) {
     }
     ++done;
     try {
-      std::string bytes;
-      const Read read = ReadFile(env.logger_folder + "/" + f.name, kMaxFlightBytes, bytes);
-      if (read == Read::TooLarge) {
-        state.Set(f.sha256, {SyncState::Kind::Rejected, 0, 0});
-        report.rejected += 1;
-        Line(env, f.name + ": too large, not sent");
-        continue;
-      }
-      if (read != Read::Ok || Sha256Bytes(bytes) != f.sha256) {
-        report.left += 1;  // gone or changed since it was hashed: the next scan sees it again
-        continue;
-      }
-      const std::string zipped = env.gzip_level > 0 ? Gzip(bytes, env.gzip_level) : std::string();
       std::vector<std::string> headers = Bearer(access);
       headers.push_back("X-Soar-Sha256: " + f.sha256);
       if (auto name = DisplayName(f.name); !name.empty()) {
         headers.push_back("X-Soar-Filename: " + name);
       }
-      if (!zipped.empty()) {
+      if (env.gzip_level > 0) {
         headers.push_back("Content-Encoding: gzip");
-        std::string().swap(bytes);  // only one copy in memory while it goes
       }
-      const std::string& body = zipped.empty() ? bytes : zipped;
-      const size_t size = f.size;
+      const std::string path = env.logger_folder + "/" + f.name;
 
       HttpAnswer a;
+      bool changed = false;
       for (int attempt = 0; attempt < 2; ++attempt) {
-        a = env.http(env.origin + std::string(kUploadPath), headers, body, "application/octet-stream", kUploadTimeoutS);
+        // each try reads the file again from the start, 64 KB at a time
+        auto stream = std::make_unique<FileStream>(path, env.gzip_level, kMaxFlightBytes);
+        if (stream->TooLarge()) {
+          a = HttpAnswer{};
+          a.status = 413;
+          Line(env, f.name + ": too large, not sent");
+          break;
+        }
+        if (!stream->Opened()) {
+          changed = true;
+          break;
+        }
+        const BodyReader reader = [&stream](char* buffer, size_t size) { return stream->Read(buffer, size); };
+        a = env.upload(env.origin + std::string(kUploadPath), headers, reader, "application/octet-stream", kUploadTimeoutS);
         const std::string error = LoggableError(a.body);
-        Line(env, f.name + " (" + std::to_string(size) + " bytes, " + std::to_string(body.size()) + " sent) -> status " +
-                      std::to_string(a.status) + (error.empty() ? "" : " " + error));
+        Line(env, f.name + " (" + std::to_string(stream->RawBytes()) + " bytes, " + std::to_string(stream->SentBytes()) +
+                      " sent) -> status " + std::to_string(a.status) + (error.empty() ? "" : " " + error));
+        // A server may answer before the body has all gone (busy, refused, already there): then nothing can be
+        // said of the bytes, and the answer is handled as it is. Only a body sent whole is compared with the hash.
+        if (stream->Failed() || (stream->Finished() && !stream->Matches(f.sha256))) {
+          changed = true;  // unreadable, or changed since it was hashed: the next scan hashes it again
+          break;
+        }
         if (a.status == 422 && attempt == 0) {
           continue;  // damaged on the way: once more
         }
@@ -376,6 +531,10 @@ SyncReport RunSyncImpl(SyncEnv& env) {
           continue;
         }
         break;
+      }
+      if (changed) {
+        report.left += 1;  // gone or changed since it was hashed: the next scan sees it again
+        continue;
       }
       if (a.status == 0 && !a.trace.empty()) {
         Line(env, a.trace);
@@ -420,6 +579,9 @@ SyncReport RunSyncImpl(SyncEnv& env) {
       Line(env, f.name + ": not enough memory");
     }
   }
+  if (archive && report.left == 0 && report.stopped_by.empty()) {
+    whole_check_done(report.failed == 0 && waiting == 0);
+  }
   if (!report.disconnected) {
     save();
   }
@@ -431,19 +593,12 @@ SyncReport RunSyncImpl(SyncEnv& env) {
 
 }  // namespace
 
-HttpCall StrictHttp(const std::atomic<bool>* abort) {
+StrictCalls StrictTransport(const std::atomic<bool>* abort) {
   auto http = std::make_shared<http_session>();  // one handle: the connection is kept between calls
   http->set_strict(true);
   http->set_abort_flag(abort);
-  return [http, abort](const std::string& url, const std::vector<std::string>& headers, const std::string& body,
-                       const std::string& content_type, long timeout_s) {
-    if (abort && abort->load()) {
-      return HttpAnswer{};
-    }
-    http->set_headers(headers);
-    http->set_timeout(timeout_s);
+  const auto answer = [http]() {
     HttpAnswer a;
-    a.body = http->post(url, body, content_type);
     a.status = http->status();
     a.retry_after = http->retry_after();
     a.failure = http->failure();
@@ -451,6 +606,32 @@ HttpCall StrictHttp(const std::atomic<bool>* abort) {
     http->set_headers({});  // the token leaves the session with the call
     return a;
   };
+  StrictCalls calls;
+  calls.http = [http, abort, answer](const std::string& url, const std::vector<std::string>& headers, const std::string& body,
+                                     const std::string& content_type, long timeout_s) {
+    if (abort && abort->load()) {
+      return HttpAnswer{};
+    }
+    http->set_headers(headers);
+    http->set_timeout(timeout_s);
+    std::string text = http->post(url, body, content_type);
+    HttpAnswer a = answer();
+    a.body = std::move(text);
+    return a;
+  };
+  calls.upload = [http, abort, answer](const std::string& url, const std::vector<std::string>& headers, const BodyReader& body,
+                                       const std::string& content_type, long timeout_s) {
+    if (abort && abort->load()) {
+      return HttpAnswer{};
+    }
+    http->set_headers(headers);
+    http->set_timeout(timeout_s);
+    std::string text = http->post_stream(url, body, content_type);
+    HttpAnswer a = answer();
+    a.body = std::move(text);
+    return a;
+  };
+  return calls;
 }
 
 void SyncState::Parse(const std::string& text) {
@@ -465,6 +646,8 @@ void SyncState::Parse(const std::string& text) {
       fields >> since;
     } else if (first == "next") {
       fields >> next_run;
+    } else if (first == "full") {
+      fields >> full_check;
     } else if (first.size() == 64) {
       std::string kind;
       Entry e;
@@ -478,7 +661,7 @@ void SyncState::Parse(const std::string& text) {
 
 std::string SyncState::Serialise() const {
   std::ostringstream out;
-  out << "since " << since << "\nnext " << next_run << "\n";
+  out << "since " << since << "\nnext " << next_run << "\nfull " << full_check << "\n";
   for (const auto& [sha, e] : entries) {
     out << sha << ' ' << KindCode(e.kind) << ' ' << e.failures << ' ' << e.next_try << '\n';
   }
@@ -524,37 +707,11 @@ void SyncState::KeepOnly(const std::vector<std::string>& hashes) {
 }
 
 void SyncState::ClampWaits(int64_t now) {
+  full_check = std::min(full_check, now);  // a check done under a clock far ahead must not block the next one
   next_run = std::min(next_run, now + kMaxWaitS);
   for (auto& [sha, e] : entries) {
     e.next_try = std::min(e.next_try, now + kMaxWaitS);
   }
-}
-
-std::string Gzip(const std::string& data, int level) {
-  z_stream z = {};
-  // 16 + 13: a gzip header and an 8 KB window; memLevel 6 keeps memory small on e-readers
-  if (deflateInit2(&z, level, Z_DEFLATED, 16 + 13, 6, Z_DEFAULT_STRATEGY) != Z_OK) {
-    return {};
-  }
-  std::string out;
-  try {
-    out.assign(deflateBound(&z, static_cast<uLong>(data.size())) + 32, '\0');
-  } catch (const std::bad_alloc&) {
-    deflateEnd(&z);
-    return {};  // sent without compression
-  }
-  z.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(data.data()));
-  z.avail_in = static_cast<uInt>(data.size());
-  z.next_out = reinterpret_cast<Bytef*>(out.data());
-  z.avail_out = static_cast<uInt>(out.size());
-  const int result = deflate(&z, Z_FINISH);
-  const size_t size = z.total_out;
-  deflateEnd(&z);
-  if (result != Z_STREAM_END) {
-    return {};
-  }
-  out.resize(size);
-  return out;
 }
 
 std::string DisplayName(std::string_view name) {
@@ -625,8 +782,8 @@ std::string Describe(const SyncReport& r) {
   if (r.failed + r.left) {
     text += ", " + std::to_string(r.failed + r.left) + " later";
   }
-  if (!r.stopped_by.empty()) {
-    text += " (" + r.stopped_by + ")";
+  if (!r.stopped_by.empty() || !r.note.empty()) {
+    text += " (" + (r.stopped_by.empty() ? r.note : r.stopped_by) + ")";
   }
   return text;
 }
@@ -660,7 +817,13 @@ class FlightSyncJob final : public Job {
     env.state_path = SyncStatePath();
     env.cache_path = PrivatePath("soarsync-hashes.txt");
     env.logger_folder = folder;
-    env.http = StrictHttp(&stop);
+    const StrictCalls calls = StrictTransport(&stop);
+    env.http = calls.http;
+    env.upload = calls.upload;
+#ifdef ANDROID
+    // unknown counts as metered: the whole archive waits for a network known not to be
+    env.on_wifi = [] { return NetUtil::isMetered(Java::GetEnv()) == 0; };
+#endif
     env.now = [] { return static_cast<int64_t>(time(nullptr)); };
     env.stopped = [this] { return stop.load(); };
     env.discarded = [this] { return discard.load(); };
@@ -818,6 +981,7 @@ struct FakeServer {
   long upload_status = 0;                  // 0: store it
   std::string upload_error;
   long retry_after = 0;
+  bool answer_early = false;               // with upload_status: answer after the first piece, as a real server does
 
   HttpCall Call() {
     return [this](const std::string& url, const std::vector<std::string>& headers, const std::string& body,
@@ -850,24 +1014,88 @@ struct FakeServer {
         a.body = nlohmann::json{{"missing", missing}}.dump();
         return a;
       }
+      FAIL("uploads go through Upload(): " << url);
+      return a;
+    };
+  }
+
+  // Drains the streamed body in small pieces, unzips it, and checks it against the announced hash, as Soar Studio does.
+  UploadCall Upload() {
+    return [this](const std::string&, const std::vector<std::string>& headers, const BodyReader& body, const std::string&,
+                  long) {
+      HttpAnswer a;
       std::string sha;
+      bool gzip = false;
       for (const auto& h : headers) {
         if (h.rfind("X-Soar-Sha256: ", 0) == 0) {
           sha = h.substr(15);
         }
+        gzip = gzip || h == "Content-Encoding: gzip";
+      }
+      std::string bytes;
+      char piece[1000];
+      for (long n; (n = body(piece, sizeof(piece))) != 0;) {
+        if (n < 0) {
+          return a;  // the device stopped the transfer
+        }
+        bytes.append(piece, static_cast<size_t>(n));
+        if (answer_early && upload_status) {
+          break;
+        }
       }
       calls.push_back("upload " + sha);
       upload_headers.push_back(headers);
+      if (answer_early && upload_status) {
+        a.status = upload_status;  // the body was not read to its end: nothing to unzip
+        a.retry_after = retry_after;
+        return a;
+      }
+      last_body = gzip ? Inflate(bytes) : bytes;
       if (upload_status) {
         a.status = upload_status;
         a.retry_after = retry_after;
         a.body = nlohmann::json{{"error", upload_error}}.dump();
         return a;
       }
+      if (Sha256Hex(last_body) != sha) {
+        a.status = 422;
+        a.body = nlohmann::json{{"error", "hash_mismatch"}}.dump();
+        return a;
+      }
       stored.insert(sha);
       a.status = 201;
       return a;
     };
+  }
+
+  std::string last_body;
+
+  static std::string Inflate(const std::string& zipped) {
+    z_stream z = {};
+    REQUIRE(inflateInit2(&z, 16 + 15) == Z_OK);
+    std::string out;
+    char buffer[4096];
+    z.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(zipped.data()));
+    z.avail_in = static_cast<uInt>(zipped.size());
+    int result = Z_OK;
+    while (result == Z_OK) {
+      z.next_out = reinterpret_cast<Bytef*>(buffer);
+      z.avail_out = sizeof(buffer);
+      result = inflate(&z, Z_NO_FLUSH);
+      out.append(buffer, sizeof(buffer) - z.avail_out);
+    }
+    CHECK(result == Z_STREAM_END);
+    inflateEnd(&z);
+    return out;
+  }
+
+  static std::string Sha256Hex(const std::string& bytes) {
+    sha256_ctx ctx;
+    sha256_init(&ctx);
+    sha256_update(&ctx, reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<unsigned int>(bytes.size()));
+    unsigned char digest[SHA256_DIGEST_SIZE];
+    sha256_final(&ctx, digest);
+    return ToHex(digest, SHA256_DIGEST_SIZE);
   }
 };
 
@@ -902,6 +1130,7 @@ SyncEnv Env(const Folder& f, FakeServer& server, int64_t* clock) {
   env.cache_path = f.dir + "/cache.txt";
   env.logger_folder = f.dir + "/logger";
   env.http = server.Call();
+  env.upload = server.Upload();
   env.now = [clock] { return *clock; };
   return env;
 }
@@ -938,26 +1167,33 @@ TEST_CASE("SoarSync flight sync" * doctest::skip(kSyncTestsOnDevice)) {
     CHECK(again.Serialise() == state.Serialise());
   }
 
-  SUBCASE("gzip output inflates back to the input") {
+  SUBCASE("a file goes in pieces, compressed on the fly, and unzips to the same bytes") {
+    Folder f;
     std::string text;
-    for (int i = 0; i < 2000; ++i) {
-      text += "B1101355206343N00006198WA0058700558\r\n";
+    for (int i = 0; i < 20000; ++i) {
+      text += "B1101355206343N00006198WA0058700558\r\n";  // 740 KB: many pieces of 64 KB
     }
-    const std::string zipped = Gzip(text, 6);
-    REQUIRE(!zipped.empty());
-    CHECK(zipped.size() < text.size() / 5);
-    CHECK(static_cast<unsigned char>(zipped[0]) == 0x1f);
-    z_stream z = {};
-    REQUIRE(inflateInit2(&z, 16 + 15) == Z_OK);
-    std::string out(text.size() + 16, '\0');
-    z.next_in = reinterpret_cast<Bytef*>(const_cast<char*>(zipped.data()));
-    z.avail_in = static_cast<uInt>(zipped.size());
-    z.next_out = reinterpret_cast<Bytef*>(out.data());
-    z.avail_out = static_cast<uInt>(out.size());
-    CHECK(inflate(&z, Z_FINISH) == Z_STREAM_END);
-    out.resize(z.total_out);
-    inflateEnd(&z);
-    CHECK(out == text);
+    f.Flight("big.igc", text, kNow - 600);
+    const std::string path = f.dir + "/logger/big.igc";
+    for (int level : {0, 1, 6}) {
+      FileStream stream(path, level, kMaxFlightBytes);
+      REQUIRE(stream.Opened());
+      std::string sent;
+      char piece[3000];
+      for (long n; (n = stream.Read(piece, sizeof(piece))) > 0;) {
+        sent.append(piece, static_cast<size_t>(n));
+      }
+      CHECK((level == 0 ? sent : FakeServer::Inflate(sent)) == text);
+      CHECK(stream.Matches(FakeServer::Sha256Hex(text)));
+      CHECK(stream.RawBytes() == text.size());
+      if (level > 0) {
+        CHECK(sent.size() < text.size() / 5);
+      }
+    }
+    FileStream small_cap(path, 6, 1000);
+    CHECK(small_cap.TooLarge());
+    FileStream missing(f.dir + "/logger/none.igc", 6, kMaxFlightBytes);
+    CHECK_FALSE(missing.Opened());
   }
 
   SUBCASE("display names keep safe characters only") {
@@ -1070,6 +1306,40 @@ TEST_CASE("SoarSync flight sync" * doctest::skip(kSyncTestsOnDevice)) {
     CHECK(r.sent == 2);
   }
 
+  SUBCASE("an answer before the body has all gone is handled as the answer") {
+    // a real server refuses, or finds a duplicate, after the headers and stops reading
+    std::string big;
+    for (int i = 0; i < 4000; ++i) {
+      big += "B" + std::to_string(100000 + i * 7) + std::to_string(4530000 + i * 13) + "N00700000EA0100001000\r\n";
+    }
+    Folder f;
+    FakeServer server;
+    server.answer_early = true;
+    server.upload_status = 429;
+    server.retry_after = 300;
+    int64_t clock = kNow;
+    Pair(f, kNow - 3600);
+    f.Flight("a.igc", "Aa\r\n" + big, kNow - 600);
+    f.Flight("b.igc", "Ab\r\n" + big, kNow - 500);
+    SyncEnv env = Env(f, server, &clock);
+    SyncReport r = RunSync(env);
+    CHECK(r.stopped_by == "the server is busy");  // not mistaken for a changed file
+    CHECK(r.failed == 1);
+    CHECK(r.left == 1);
+    SyncState state;
+    REQUIRE(state.Load(env.state_path));
+    CHECK(state.next_run >= kNow + 300);  // Retry-After obeyed
+
+    server.upload_status = 200;  // already there, said before reading the body
+    clock = kNow + 400;
+    r = RunSync(env);
+    CHECK(r.known == 2);
+    server.calls.clear();
+    clock = kNow + 500;
+    CHECK(RunSync(env).nothing_to_do);  // confirmed: not offered again
+    CHECK(server.calls.empty());
+  }
+
   SUBCASE("a file the server refuses is not sent again") {
     Folder f;
     FakeServer server;
@@ -1140,12 +1410,10 @@ TEST_CASE("SoarSync flight sync" * doctest::skip(kSyncTestsOnDevice)) {
     SyncEnv env = Env(f, server, &clock);
     int uploads = 0;
     env.stopped = [&uploads] { return uploads >= 1; };  // take-off after the first upload
-    env.http = [&](const std::string& url, const std::vector<std::string>& h, const std::string& b,
-                   const std::string& t, long s) {
-      if (url.find(kUploadPath) != std::string::npos && url.find(kCheckPath) == std::string::npos) {
-        ++uploads;
-      }
-      return server.Call()(url, h, b, t, s);
+    env.upload = [&](const std::string& url, const std::vector<std::string>& h, const BodyReader& b,
+                     const std::string& t, long s) {
+      ++uploads;
+      return server.Upload()(url, h, b, t, s);
     };
     SyncReport r = RunSync(env);
     CHECK(r.sent == 1);
@@ -1197,6 +1465,135 @@ TEST_CASE("SoarSync flight sync" * doctest::skip(kSyncTestsOnDevice)) {
     const SyncReport r = RunSync(env);
     CHECK(r.sent == 0);
     CHECK(LoadLink(env.link_path)->refresh_token == Token("r", 0));
+  }
+
+  SUBCASE("the whole archive goes only on Wi-Fi; on mobile data the new flights still go") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    f.Flight("old.igc", "Aold\r\n", kNow - 7200);
+    Pair(f, kNow - 3600);
+    f.Flight("new.igc", "Anew\r\n", kNow - 600);
+    SyncEnv env = Env(f, server, &clock);
+    bool wifi = false;
+    env.on_wifi = [&wifi] { return wifi; };
+    env.whole_archive = true;
+    SyncReport r = RunSync(env);
+    CHECK(r.sent == 1);
+    CHECK(r.note == "older flights wait for Wi-Fi");
+    CHECK(r.stopped_by.empty());
+    wifi = true;
+    r = RunSync(env);
+    CHECK(r.sent == 1);  // the old one, now
+    CHECK(r.known == 1);  // the new one checked again
+    CHECK(r.stopped_by.empty());
+  }
+
+  SUBCASE("every 90 days, on Wi-Fi, a file the server lost is sent again") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    Pair(f, kNow - 3600);
+    f.Flight("a.igc", "Aa\r\n", kNow - 600);
+    SyncEnv env = Env(f, server, &clock);
+    bool wifi = false;
+    env.on_wifi = [&wifi] { return wifi; };
+    CHECK(RunSync(env).sent == 1);
+    server.stored.clear();  // the server lost it
+    server.calls.clear();
+    clock = kNow + kFullCheckEveryS + 10;
+    CHECK(RunSync(env).nothing_to_do);  // on mobile data: no whole check
+    CHECK(server.calls.empty());
+    wifi = true;
+    CHECK(RunSync(env).sent == 1);
+    server.calls.clear();
+    clock += 3600;
+    CHECK(RunSync(env).nothing_to_do);  // the next whole check is 90 days later
+    CHECK(server.calls.empty());
+  }
+
+  SUBCASE("the 90-day check never sends older flights the pilot has not asked to send") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    f.Flight("old.igc", "Aold\r\n", kNow - 7200);
+    Pair(f, kNow - 3600);
+    f.Flight("new.igc", "Anew\r\n", kNow - 600);
+    SyncEnv env = Env(f, server, &clock);
+    CHECK(RunSync(env).sent == 1);
+    server.stored.clear();
+    clock = kNow + kFullCheckEveryS + 10;
+    CHECK(RunSync(env).sent == 1);  // only the one it had sent
+    CHECK(server.stored == std::set<std::string>{FakeServer::Sha256Hex("Anew\r\n")});
+    // sent by hand once, the older flight is looked after like the others
+    env.whole_archive = true;
+    CHECK(RunSync(env).sent == 1);
+    env.whole_archive = false;
+    server.stored.clear();
+    clock += kFullCheckEveryS + 10;
+    CHECK(RunSync(env).sent == 2);
+  }
+
+  SUBCASE("when Wi-Fi goes during the whole archive, only the new flights still go") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    f.Flight("old1.igc", "Aold1\r\n", kNow - 7200);
+    f.Flight("old2.igc", "Aold2\r\n", kNow - 7300);
+    Pair(f, kNow - 3600);
+    f.Flight("new1.igc", "Anew1\r\n", kNow - 600);
+    f.Flight("new2.igc", "Anew2\r\n", kNow - 700);
+    SyncEnv env = Env(f, server, &clock);
+    env.whole_archive = true;
+    env.on_wifi = [&server] { return server.stored.empty(); };  // lost after the first upload
+    SyncReport r = RunSync(env);
+    CHECK(r.sent == 2);
+    CHECK(r.left == 2);
+    CHECK(r.failed == 0);
+    CHECK(r.note == "older flights wait for Wi-Fi");
+    CHECK(server.stored.count(FakeServer::Sha256Hex("Anew2\r\n")) == 1);
+    env.on_wifi = [] { return true; };
+    CHECK(RunSync(env).sent == 2);  // the older ones, back on Wi-Fi
+  }
+
+  SUBCASE("a file that keeps failing does not repeat the 90-day check at every run") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    Pair(f, kNow - 3600);
+    f.Flight("a.igc", "Aa\r\n", kNow - 600);
+    SyncEnv env = Env(f, server, &clock);
+    CHECK(RunSync(env).sent == 1);
+    server.stored.clear();  // the server lost it, and now refuses it for a reason of its own
+    server.upload_status = 409;
+    clock = kNow + kFullCheckEveryS + 10;
+    CHECK(RunSync(env).failed == 1);
+    server.calls.clear();
+    clock += 3600;
+    CHECK(RunSync(env).nothing_to_do);
+    CHECK(server.calls.empty());
+    // tried again a day later, and settled when the server takes it
+    clock += 86400;
+    server.upload_status = 0;
+    CHECK(RunSync(env).sent == 1);
+  }
+
+  SUBCASE("a file changed after it was hashed is not stored as it was") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    Pair(f, kNow - 3600);
+    f.Flight("a.igc", "Aa\r\n", kNow - 600);
+    SyncEnv env = Env(f, server, &clock);
+    env.upload = [&](const std::string& url, const std::vector<std::string>& h, const BodyReader& b,
+                     const std::string& t, long s) {
+      f.Flight("a.igc", "Achanged\r\n", kNow - 600);  // rewritten while it goes
+      return server.Upload()(url, h, b, t, s);
+    };
+    const SyncReport r = RunSync(env);
+    CHECK(r.sent == 0);
+    CHECK(r.left == 1);
+    CHECK(server.stored.empty());
   }
 
   SUBCASE("an automatic run hashes only files recorded after pairing") {

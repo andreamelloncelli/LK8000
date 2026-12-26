@@ -7,10 +7,10 @@
 // Soar Studio sync: sends the logger's closed IGC files to the pilot's account after landing and at start,
 // following the device rules of Soar Studio's flight-sync spec: hash once, ask which are missing, upload only
 // those, newest first, one at a time, gzip, back off. Runs in a background job, never in flight.
-// Not yet as the spec asks: a file (8 MiB at most) and its gzip are held in memory instead of being
-// streamed in 64 KB pieces; "Send flights" does not check for Wi-Fi; there is no 90-day recheck; and a
-// new file is always checked before it is uploaded. A file whose time is before the pairing (a device
-// clock reset to an old date) goes only with "Send flights".
+// Files go in 64 KB pieces, compressed on the fly, never whole in memory. "Send flights" sends the whole archive
+// and checks every file again, only on Wi-Fi (on mobile data it sends the new flights only); every 90 days an
+// automatic run on Wi-Fi checks again the files already sent, and never sends an older one on its own. Not as the spec asks: a new file is always checked before it is uploaded;
+// a file whose time is before the pairing (a device clock reset to an old date) goes only with "Send flights".
 
 #ifndef SOARSYNC_FLIGHTSYNC_H
 #define SOARSYNC_FLIGHTSYNC_H
@@ -45,9 +45,18 @@ struct HttpAnswer {
 using HttpCall = std::function<HttpAnswer(const std::string& url, const std::vector<std::string>& headers,
                                           const std::string& body, const std::string& content_type, long timeout_s)>;
 
-// The strict transport, one kept-alive connection for all the calls of a run. The flag, when given,
-// stops a transfer at once.
-HttpCall StrictHttp(const std::atomic<bool>* abort = nullptr);
+// A request body made piece by piece: fills the buffer, returns the bytes written, 0 at the end, -1 to stop.
+using BodyReader = std::function<long(char* buffer, size_t size)>;
+using UploadCall = std::function<HttpAnswer(const std::string& url, const std::vector<std::string>& headers,
+                                            const BodyReader& body, const std::string& content_type, long timeout_s)>;
+
+// The strict transport, one kept-alive connection for all the calls of a run: small requests and streamed
+// uploads. The flag, when given, stops a transfer at once.
+struct StrictCalls {
+  HttpCall http;
+  UploadCall upload;
+};
+StrictCalls StrictTransport(const std::atomic<bool>* abort = nullptr);
 
 // What the device knows about each file of the logger folder, by SHA-256.
 class SyncState {
@@ -73,12 +82,15 @@ class SyncState {
 
   int64_t since = 0;       // automatic runs send files recorded from this time; older ones by hand
   int64_t next_run = 0;    // no automatic run before (Retry-After, a full server)
+  int64_t full_check = 0;  // the last time every file was checked again with the server (rule 8); set back
+                           // so the next check is a day away while some file still fails
 
  private:
   std::map<std::string, Entry> entries;
 };
 
-std::string Gzip(const std::string& data, int level);
+// Every 90 days, on Wi-Fi, an automatic run checks every file again, sent ones included (flight-sync.md rule 8).
+constexpr int64_t kFullCheckEveryS = 90 * 86400;
 
 // The file name sent as X-Soar-Filename: ASCII letters, digits, dot, dash, underscore and space only,
 // at most 100 characters; empty (not sent) otherwise.
@@ -94,7 +106,10 @@ struct SyncEnv {
   std::string cache_path;
   std::string logger_folder;
   HttpCall http;
+  UploadCall upload;
   std::function<int64_t()> now;
+  // the whole archive goes only on a network that is not metered (Wi-Fi); unknown counts as metered
+  std::function<bool()> on_wifi = [] { return true; };
   // the run ends early (shutdown, take-off): what it learnt is saved
   std::function<bool()> stopped = [] { return false; };
   // the link changed under the run: it ends without writing the link or the state
@@ -103,7 +118,7 @@ struct SyncEnv {
   std::function<void(const std::string&)> log;
   std::function<void(int done, int total)> progress;
   int gzip_level = 6;           // 1 on e-readers
-  bool whole_archive = false;   // by hand: older files too, and no waiting for next_run
+  bool whole_archive = false;   // by hand ("Send flights"): older files too, every file checked again, on Wi-Fi
   int64_t budget_s = 60;        // automatic runs: the rest at the next run
 };
 
@@ -116,6 +131,7 @@ struct SyncReport {
   bool nothing_to_do = false;
   bool disconnected = false;  // the server no longer knows this device: the link was forgotten
   std::string stopped_by;     // why the run ended early, for the screen and the log
+  std::string note;           // shown with the result, but not a stop ("older flights wait for Wi-Fi")
 };
 
 // One run; never throws. Link and state files are changed only under one lock shared with

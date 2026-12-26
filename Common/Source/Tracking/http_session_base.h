@@ -12,6 +12,7 @@
 #define _TRACKING_HTTP_SESSION_BASE_H_
 
 #include <atomic>
+#include <functional>
 #include <cctype>
 #include <cstdint>
 #include <initializer_list>
@@ -128,6 +129,30 @@ class http_session_base {
     return derived().request_impl(url, data, content_type);
   }
 
+  /**
+   * The body produced piece by piece (`reader` fills the buffer, returns the bytes written, 0 at the end, -1 to stop
+   * the transfer), sent with chunked transfer encoding. Strict mode only; transports without it refuse.
+   */
+  using body_reader = std::function<long(char*, size_t)>;
+  std::string post_stream(const std::string& url, const body_reader& reader,
+                          const optional_string& content_type = {}) const {
+    if (!strict_mode || !allowed(url)) {
+      last_failure = "refused: needs strict mode, https and TLS support";
+      return {};
+    }
+    if constexpr (!requires { Derived::can_stream; }) {
+      last_failure = "refused: this transport cannot stream a body";
+      return {};
+    } else {
+      last_failure.clear();
+      last_trace.clear();
+      body_stream = &reader;
+      std::string answer = derived().request_impl(url, std::string(), content_type);
+      body_stream = nullptr;
+      return answer;
+    }
+  }
+
   std::string request(const char* server_name, int server_port,
                       const char* query_string) const {
     if (!server_name || !query_string) {
@@ -192,6 +217,7 @@ protected:
   long timeout_s = 0;  // 0: the default
   const std::atomic<bool>* abort_flag = nullptr;
   mutable long last_status = 0;
+  mutable const body_reader* body_stream = nullptr;  // set only during post_stream
   mutable long last_retry_after = 0;
 
  private:

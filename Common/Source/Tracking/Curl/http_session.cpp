@@ -153,6 +153,11 @@ int trace_text(CURL*, curl_infotype type, char* data, size_t size, void* userp) 
   return 0;
 }
 
+size_t read_from_stream(char* buffer, size_t size, size_t count, void* reader) {
+  const long got = (*static_cast<const http_session::body_reader*>(reader))(buffer, size * count);
+  return got < 0 ? CURL_READFUNC_ABORT : static_cast<size_t>(got);
+}
+
 int abort_when_asked(void* flag, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
   return static_cast<const std::atomic<bool>*>(flag)->load() ? 1 : 0;
 }
@@ -215,8 +220,16 @@ std::string http_session::request_impl(const std::string& url, const optional_st
     struct curl_slist* headers = nullptr;
     if (post_data) {
         curl.setopt(CURLOPT_POST, 1L);
-        curl.setopt(CURLOPT_POSTFIELDS, post_data->c_str());
-        curl.setopt(CURLOPT_POSTFIELDSIZE, static_cast<long>(post_data->size()));
+        if (strict() && body_stream) {
+            // the body comes piece by piece from the reader, chunked: never whole in memory
+            curl.setopt(CURLOPT_POSTFIELDS, nullptr);
+            curl.setopt(CURLOPT_POSTFIELDSIZE, -1L);
+            curl.setopt(CURLOPT_READFUNCTION, read_from_stream);
+            curl.setopt(CURLOPT_READDATA, const_cast<body_reader*>(body_stream));
+        } else {
+            curl.setopt(CURLOPT_POSTFIELDS, post_data->c_str());
+            curl.setopt(CURLOPT_POSTFIELDSIZE, static_cast<long>(post_data->size()));
+        }
         if (content_type) {
             std::string ct = "Content-Type: ";
             ct += *content_type;
@@ -317,6 +330,8 @@ std::string http_session::request_impl(const std::string& url, const optional_st
       last_retry_after = static_cast<long>(retry);
       last_trace += request_summary(curl.get(), res, errbuf);
       // the handle is reused: drop pointers to this frame
+      curl.setopt(CURLOPT_READFUNCTION, nullptr);
+      curl.setopt(CURLOPT_READDATA, nullptr);
       curl.setopt(CURLOPT_NOPROGRESS, 1L);
       curl.setopt(CURLOPT_XFERINFOFUNCTION, nullptr);
       curl.setopt(CURLOPT_XFERINFODATA, nullptr);
@@ -338,6 +353,9 @@ std::string http_session::request_impl(const std::string& url, const optional_st
     return response;
   }
   catch (std::exception& e) {
+    // a throw before the transfer leaves the reused handle pointing at this call's reader: drop it
+    curl.setopt(CURLOPT_READFUNCTION, nullptr);
+    curl.setopt(CURLOPT_READDATA, nullptr);
     last_failure = e.what();
     if (last_error != e.what()) {
       last_error = e.what();
