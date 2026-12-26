@@ -500,6 +500,7 @@ TEST_CASE("SoarSync end to end with a live server" * doctest::skip(std::getenv("
     REQUIRE(SaveLink(log_folder + "/link.txt", {origin, refresh, "e2e"}));
     SessionLog sync_log(log_folder, "sync");
     SyncEnv env;
+    env.kind = &FlightKind();
     env.origin = origin;
     env.link_path = log_folder + "/link.txt";
     env.state_path = log_folder + "/flights.txt";
