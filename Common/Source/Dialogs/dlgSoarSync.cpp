@@ -121,38 +121,57 @@ void SetCaption(WndForm* form, const TCHAR* name, const TCHAR* caption) {
   }
 }
 
-std::string StatusText(const PairingSession::View& view) {
+// The words of the status line, from the language file; plain strings so the rules below can be tested.
+struct StatusLabels {
+  std::string waiting, connected, denied, expired, network, failed, contacting, not_connected;
+};
+
+std::string WithSync(std::string text, const std::string& sync) {
+  if (!sync.empty()) {
+    text += "\n" + sync;
+  }
+  return text;
+}
+
+// The status lines: the pairing's state, or the stored link and the last sync result.
+std::string StatusLines(const PairingSession::View& view, const StatusLabels& l,
+                        const std::optional<std::string>& linked_account, const std::string& sync) {
   switch (view.state) {
     case State::WaitingForPilot:
-      return to_utf8(MsgToken<2534>());
+      return l.waiting;
     case State::Connected:
-      return to_utf8(MsgToken<2535>()) + " " + view.account_name;
+      // the pairing of this visit has just finished: the link is stored, and the sync result follows it
+      return WithSync(l.connected + " " + view.account_name, sync);
     case State::Denied:
-      return to_utf8(MsgToken<2536>());
+      return l.denied;
     case State::Expired:
-      return to_utf8(MsgToken<2537>());
+      return l.expired;
     case State::Failed:
       if (view.reason == "network") {
         // the transport's reason, for example a certificate or name error, helps tell causes apart
         // the field is short: the reason goes first
-        return view.failure.empty() ? to_utf8(MsgToken<2538>()) : "Error: " + view.failure;
+        return view.failure.empty() ? l.network : "Error: " + view.failure;
       }
-      return to_utf8(MsgToken<2540>());
+      return l.failed;
     case State::Idle:
     default:
       break;
   }
   if (view.contacting) {
-    return to_utf8(MsgToken<2533>());
+    return l.contacting;
   }
-  if (!stored) {
-    return to_utf8(MsgToken<2532>());
+  if (!linked_account) {
+    return l.not_connected;
   }
-  std::string text = to_utf8(MsgToken<2535>()) + " " + stored->account_name;
-  if (const std::string flights = soarsync::SyncStatus(); !flights.empty()) {
-    text += "\n" + flights;
-  }
-  return text;
+  return WithSync(l.connected + " " + *linked_account, sync);
+}
+
+std::string StatusText(const PairingSession::View& view) {
+  const StatusLabels labels{to_utf8(MsgToken<2534>()), to_utf8(MsgToken<2535>()), to_utf8(MsgToken<2536>()),
+                            to_utf8(MsgToken<2537>()), to_utf8(MsgToken<2538>()), to_utf8(MsgToken<2540>()),
+                            to_utf8(MsgToken<2533>()), to_utf8(MsgToken<2532>())};
+  const std::optional<std::string> account = stored ? std::optional<std::string>(stored->account_name) : std::nullopt;
+  return StatusLines(view, labels, account, soarsync::SyncStatus());
 }
 
 void Update(WndForm* form) {
@@ -358,6 +377,19 @@ void Close() {
 
 #ifndef DOCTEST_CONFIG_DISABLE
 #include <doctest/doctest.h>
+
+TEST_CASE("Soar Studio panel shows the sync result, also right after a pairing (problem 12)") {
+  const StatusLabels l{"Confirm", "Connected to", "Denied", "Expired", "Network", "Failed", "Contacting", "Not connected"};
+  PairingSession::View view;
+  view.state = State::Connected;  // the pairing of this visit to the panel has just finished
+  view.account_name = "Pilot";
+  CHECK(StatusLines(view, l, std::string("Pilot"), "Flights: 3 sent\nAircraft: 1 sent") ==
+        "Connected to Pilot\nFlights: 3 sent\nAircraft: 1 sent");
+  CHECK(StatusLines(view, l, std::string("Pilot"), "") == "Connected to Pilot");
+  PairingSession::View idle;  // the panel opened again: the stored link
+  CHECK(StatusLines(idle, l, std::string("Pilot"), "Flights: 3 sent") == "Connected to Pilot\nFlights: 3 sent");
+  CHECK(StatusLines(idle, l, std::nullopt, "Flights: 3 sent") == "Not connected");
+}
 
 TEST_CASE("Soar Studio panel wraps the server address before dots") {
   CHECK(WrapAddress("https://soar-studio-development-74a1f5a9.up.railway.app", 34) ==
