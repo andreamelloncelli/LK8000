@@ -1,10 +1,10 @@
 name: Android sync test APK
 
-# Test build of the Soar Studio sync branch (package org.lk8000.sync, "LK8000-sync"):
-# installs next to the other versions, with its own data folder.
+# develop: the sync APK (package org.lk8000.sync, "LK8000-sync"), talking to Soar Studio develop.
+# Installs next to the other versions, with its own data folder. main stays the original upstream.
 on:
   push:
-    branches: [feature/soar-sync]
+    branches: [develop]
   workflow_dispatch:
 
 permissions:
@@ -40,11 +40,14 @@ jobs:
         run: ./gradlew --no-daemon app:assembleSync
 
 
+      - name: Check the build was made for Soar Studio develop
+        run: "! grep -rqs -- -DSOAR_SERVER_PRODUCTION android-studio/app/.cxx"
+
       # A fixed pre-release, so a phone can download the APK from one link without signing in.
       - name: Publish APK to the sync-test pre-release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp android-studio/app/build/outputs/apk/sync/*.apk LK8000-sync.apk
-          gh release view sync-test >/dev/null 2>&1 || gh release create sync-test --prerelease --target "$GITHUB_SHA" --title "LK8000-sync test build" --notes "Test build of the Soar Studio sync branch. Installs next to LK8000 with its own data folder."
+          gh release view sync-test >/dev/null 2>&1 || gh release create sync-test --prerelease --target "$GITHUB_SHA" --title "LK8000-sync test build" --notes "Built from the develop branch; talks to Soar Studio develop. Installs next to LK8000 with its own data folder."
           gh release upload sync-test LK8000-sync.apk --clobber

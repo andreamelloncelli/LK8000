@@ -1,9 +1,14 @@
 name: Android debug APK
 
+# production: the debug APK (package org.lk8000.debug), talking to Soar Studio production.
+# Installs next to the sync APK, with its own data folder. main stays the original upstream.
 on:
   push:
-    branches: [develop]
+    branches: [production]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -32,10 +37,22 @@ jobs:
 
       - name: Build debug APK
         working-directory: ./android-studio
-        run: ./gradlew --no-daemon app:assembleDebug
+        run: ./gradlew --no-daemon -PsoarServer=production app:assembleDebug
+
+      - name: Check the build was made for Soar Studio production
+        run: grep -rqs -- "-DSOAR_SERVER_PRODUCTION" android-studio/app/.cxx
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: LK8000-debug-apk
           path: android-studio/app/build/outputs/apk/debug/*.apk
+
+      # A fixed pre-release, so a phone can download the APK from one link without signing in.
+      - name: Publish APK to the debug pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android-studio/app/build/outputs/apk/debug/*.apk LK8000-debug.apk
+          gh release view debug >/dev/null 2>&1 || gh release create debug --prerelease --target "$GITHUB_SHA" --title "LK8000 debug build (production)" --notes "Built from the production branch; talks to Soar Studio production. Installs next to LK8000 and LK8000-sync with its own data folder."
+          gh release upload debug LK8000-debug.apk --clobber
