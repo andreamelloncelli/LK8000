@@ -29,8 +29,18 @@ constexpr std::string_view kClientId = "lk8000";
 // keeps its link and sends flights only, until the pilot pairs it again.
 constexpr std::string_view kScope = "files:write";
 constexpr size_t kMaxDeviceName = 60;
-// Soar Studio develop environment until it has its own domain; the pilot can change it.
-constexpr std::string_view kDefaultServer = "https://soar-studio-development-74a1f5a9.up.railway.app";
+// Soar Studio's two environments. The debug APK, built from the production branch, defines
+// SOAR_SERVER_PRODUCTION (gradle -PsoarServer=production, android-studio/app/build.gradle); every other build
+// talks to develop.
+// The pilot can still change the address in the panel.
+constexpr std::string_view kDevelopServer = "https://soar-studio-development-74a1f5a9.up.railway.app";
+constexpr std::string_view kProductionServer = "https://soar-studio.up.railway.app";
+#ifdef SOAR_SERVER_PRODUCTION
+constexpr bool kBuiltForProduction = true;
+#else
+constexpr bool kBuiltForProduction = false;
+#endif
+constexpr std::string_view kDefaultServer = kBuiltForProduction ? kProductionServer : kDevelopServer;
 
 // "https://host[:port]" in lowercase without path or final slash; empty unless https.
 std::optional<std::string> NormaliseServer(std::string_view address);

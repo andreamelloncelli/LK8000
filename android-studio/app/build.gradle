@@ -60,6 +60,11 @@ android {
             cmake {
                 // Passes optional arguments to CMake.
                 arguments "-DANDROID_ARM_NEON=TRUE", "-DANDROID_STL=c++_shared"
+                // Soar Studio server: -PsoarServer=production (the production branch's debug APK)
+                // makes the default address Soar Studio production; otherwise develop (SoarSync/DevicePairing.h).
+                if (project.findProperty("soarServer") == "production") {
+                    cppFlags "-DSOAR_SERVER_PRODUCTION"
+                }
             }
         }
 

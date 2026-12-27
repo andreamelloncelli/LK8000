@@ -294,6 +294,14 @@ TEST_CASE("SoarSync server address") {
   CHECK_FALSE(HasOrigin("https://soar.example.org.evil.example/", kOrigin));
 }
 
+TEST_CASE("SoarSync default server follows the build") {
+  // The debug APK (built from the production branch) talks to Soar Studio production, every other build to develop.
+  CHECK(kDefaultServer == (kBuiltForProduction ? kProductionServer : kDevelopServer));
+  CHECK(NormaliseServer(kDevelopServer) == std::string(kDevelopServer));
+  CHECK(NormaliseServer(kProductionServer) == std::string(kProductionServer));
+  CHECK(kDevelopServer != kProductionServer);
+}
+
 TEST_CASE("SoarSync device name and form bodies") {
   CHECK(CleanDeviceName("  Kobo Clara HD\n\x01 (v2)  ") == "Kobo Clara HD (v2)");
   CHECK(CleanDeviceName("\xC3\xA9\xE2\x80\x8B") == "LK8000");
