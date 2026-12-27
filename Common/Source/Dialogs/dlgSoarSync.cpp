@@ -174,6 +174,50 @@ std::string StatusText(const PairingSession::View& view) {
   return StatusLines(view, labels, account, soarsync::SyncStatus());
 }
 
+// Height of the status frame: above the code while a code is shown; down to the panel's bottom otherwise,
+// so every result line (flights, aircraft) shows (problem 20).
+int StatusHeight(bool code_shown, int status_top, int height_with_code, int panel_bottom) {
+  if (code_shown || panel_bottom <= status_top + height_with_code) {
+    return height_with_code;
+  }
+  return panel_bottom - status_top;
+}
+
+// The panel's layout as the dialog file draws it, read once per visit: the status frame grows over the
+// code and QR rows when they are hidden.
+struct Layout {
+  bool known = false;
+  int status_top = 0;
+  int status_height = 0;
+  int panel_bottom = 0;
+  bool code_shown = true;
+};
+Layout layout;
+
+void LayOut(WndForm* form, bool code_shown) {
+  WindowControl* status = form->FindByName(_T("frmStatus"));
+  WindowControl* code = form->FindByName(_T("prpCode"));
+  WindowControl* qr_frame = form->FindByName(_T("frmQr"));
+  if (!status || !code || !qr_frame) {
+    return;
+  }
+  if (!layout.known) {
+    layout.known = true;
+    layout.status_top = status->GetTop();
+    layout.status_height = status->GetHeight();
+    layout.panel_bottom = qr_frame->GetBottom();
+    layout.code_shown = !code_shown;  // the opposite of the truth: the first call lays the panel out
+  }
+  if (code_shown == layout.code_shown) {
+    return;  // nothing changed: an e-ink screen flashes on every redraw
+  }
+  layout.code_shown = code_shown;
+  code->SetVisible(code_shown);
+  qr_frame->SetVisible(code_shown);
+  status->SetHeight(StatusHeight(code_shown, layout.status_top, layout.status_height, layout.panel_bottom));
+  status->Redraw();
+}
+
 void Update(WndForm* form) {
   ReapFinished();
   const PairingSession::View view = session ? session->Snapshot() : PairingSession::View{};
@@ -183,6 +227,7 @@ void Update(WndForm* form) {
   }
   const bool waiting = view.state == State::WaitingForPilot && !view.user_code.empty();
 
+  LayOut(form, waiting);
   SetText(form, _T("frmStatus"), StatusText(view), shown_status);
   SetText(form, _T("prpCode"), waiting ? view.user_code : std::string(), shown_code);
 
@@ -335,6 +380,7 @@ void Open(WndForm* form) {
   shown_code = "-";
   shown_connected = !stored.has_value();  // the opposite of the truth: the first Update sets the caption
   qr.reset();
+  layout = Layout{};  // read again from the dialog of this visit
   ShowServer(form);
   Update(form);
 }
@@ -389,6 +435,11 @@ TEST_CASE("Soar Studio panel shows the sync result, also right after a pairing (
   PairingSession::View idle;  // the panel opened again: the stored link
   CHECK(StatusLines(idle, l, std::string("Pilot"), "Flights: 3 sent") == "Connected to Pilot\nFlights: 3 sent");
   CHECK(StatusLines(idle, l, std::nullopt, "Flights: 3 sent") == "Not connected");
+}
+
+TEST_CASE("Soar Studio panel: without a code the status reaches the bottom (problem 20)") {
+  CHECK(StatusHeight(true, 144, 54, 400) == 54);    // the code and its QR below
+  CHECK(StatusHeight(false, 144, 54, 400) == 256);  // no code: every result line has room
 }
 
 TEST_CASE("Soar Studio panel wraps the server address before dots") {
