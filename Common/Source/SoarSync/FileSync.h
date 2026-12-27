@@ -70,6 +70,7 @@ struct SyncEnv {
   std::function<void(int done, int total)> progress;
   int gzip_level = 6;           // 1 on e-readers
   bool whole_archive = false;   // by hand: older files too, every file checked again, on Wi-Fi
+  int64_t closed_through = INT64_MIN;  // files last written by then are closed, however young (ScanOptions)
   int64_t budget_s = 60;        // automatic runs: the rest at the next run
   // shared by the kinds of one job, so the token is refreshed once; never logged
   std::string* access = nullptr;
@@ -86,6 +87,7 @@ struct SyncReport {
   std::string stopped_by;     // why the run ended early, for the screen and the log
   std::string note;           // shown with the result, but not a stop ("older flights wait for Wi-Fi")
   bool scope_refused = false;  // the token may not send this kind: pair again
+  int young = 0;               // too freshly written to send yet: the next run, a minute later, takes them
 };
 
 // One run; never throws. Link and state files are changed only under SyncFilesMutex(), shared with

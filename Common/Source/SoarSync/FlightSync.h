@@ -38,6 +38,13 @@ void RequestSync(int64_t at_s, bool whole_archive);   // the earliest request wi
 void RequestSyncAfterLanding(int64_t at_s);           // the latest request wins: the newest file is never missed
 void SyncTick(bool hold);                             // UI thread, about twice a second
 std::string SyncStatus();
+// The pilot's line for one kind's report, e.g. "Flights: 1 sent".
+std::string DescribeReport(const SyncReport& r, const char* title);
+// The logger closed its file at `at_s` (Logger.cpp): files written by then count as closed at once.
+void NoteLoggerClosed(int64_t at_s);
+// Files last written at or before the result are closed: those of an earlier run of the program (started at
+// `program_start`), and those the logger closed by `logger_closed`.
+int64_t ClosedThroughFor(int64_t program_start, int64_t logger_closed);
 bool SyncRunning();
 // Where the sync state lives; empty when there is no private folder.
 std::string SyncStatePath();

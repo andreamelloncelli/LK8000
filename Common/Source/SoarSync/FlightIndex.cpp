@@ -194,7 +194,10 @@ std::vector<FlightFile> ScanFlights(const std::string& folder, HashCache& cache,
     }
     const int64_t mtime = static_cast<int64_t>(st.st_mtime);
     const int64_t age = now - mtime;
-    if (age >= 0 && age < kSettleSeconds) {
+    if (age >= 0 && age < kSettleSeconds && mtime > options.closed_through) {
+      if (options.young) {
+        ++*options.young;
+      }
       continue;  // probably still being written
     }
     seen.push_back(name);
@@ -232,6 +235,7 @@ std::vector<FlightFile> ScanFlights(const std::string& folder, HashCache& cache,
 #include <cstdlib>
 #include <ctime>
 #include <unistd.h>
+#include <utime.h>
 
 TEST_CASE("SoarSync flight index") {
   using namespace soarsync;
@@ -292,6 +296,38 @@ TEST_CASE("SoarSync flight index") {
     std::remove((dir + "/old.igc").c_str());
     std::remove((dir + "/notes.txt").c_str());
     std::remove((dir + "/cache.tsv").c_str());
+    rmdir(dir.c_str());
+  }
+
+  SUBCASE("a file the logger has closed is listed at once; a younger one waits and is counted (problem 19)") {
+    char tmpl[] = "/tmp/soarsync-XXXXXX";
+    REQUIRE(mkdtemp(tmpl) != nullptr);
+    const std::string dir = tmpl;
+    const int64_t t = static_cast<int64_t>(time(nullptr)) - 30;
+    const auto write = [&](const std::string& name, const std::string& text, int64_t mtime) {
+      std::ofstream(dir + "/" + name, std::ios::binary) << text;
+      struct utimbuf times = {static_cast<time_t>(mtime), static_cast<time_t>(mtime)};
+      utime((dir + "/" + name).c_str(), &times);
+    };
+    write("closed.igc", "abc", t);      // closed by the logger at t
+    write("after.igc", "def", t + 5);   // written after the close: may still be written
+    HashCache cache;
+    size_t young = 0;
+    ScanOptions options;
+    options.closed_through = t;
+    options.young = &young;
+    const auto files = ScanFlights(dir, cache, t + 10, nullptr, options);
+    REQUIRE(files.size() == 1);
+    CHECK(files[0].name == "closed.igc");
+    CHECK(young == 1);
+    // without a known close, both are too young, and both are counted
+    young = 0;
+    ScanOptions plain;
+    plain.young = &young;
+    CHECK(ScanFlights(dir, cache, t + 10, nullptr, plain).empty());
+    CHECK(young == 2);
+    std::remove((dir + "/closed.igc").c_str());
+    std::remove((dir + "/after.igc").c_str());
     rmdir(dir.c_str());
   }
 }

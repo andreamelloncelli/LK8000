@@ -11,6 +11,7 @@
 
 #ifndef UNICODE
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <ctime>
@@ -64,6 +65,10 @@ std::string Describe(const SyncReport& r, const char* title = "Flights") {
     return std::string(title) + ": " + r.note;  // quiet: "pair again to send aircraft"
   }
   if (r.nothing_to_do && r.stopped_by.empty()) {
+    if (r.young) {
+      // a file written moments ago: the next run, a minute later, sends it (problem 19)
+      return std::string(title) + ": " + std::to_string(r.young) + " just written, sent in a minute";
+    }
     return std::string(title) + ": nothing new to send";
   }
   std::string text = std::string(title) + ": " + std::to_string(r.sent) + " sent";
@@ -76,11 +81,18 @@ std::string Describe(const SyncReport& r, const char* title = "Flights") {
   if (r.failed + r.left) {
     text += ", " + std::to_string(r.failed + r.left) + " later";
   }
+  if (r.young) {
+    text += ", " + std::to_string(r.young) + " in a minute";
+  }
   if (!r.stopped_by.empty() || !r.note.empty()) {
     text += " (" + (r.stopped_by.empty() ? r.note : r.stopped_by) + ")";
   }
   return text;
 }
+
+// Files written before this run of the program started are closed: no logger of this run writes them.
+const int64_t program_start = static_cast<int64_t>(time(nullptr));
+std::atomic<int64_t> logger_closed{0};  // when the logger last closed its file; 0: not in this run
 
 class FlightSyncJob final : public Job {
  public:
@@ -138,6 +150,8 @@ class FlightSyncJob final : public Job {
     env.gzip_level = 6;
 #endif
     env.whole_archive = whole_archive;
+    // the job runs only while the logger is stopped: what it closed, and what an earlier run wrote, goes at once
+    env.closed_through = ClosedThroughFor(program_start, logger_closed.load());
 
     // aircraft after flights, with their own state and answers, the same token (aircraft.md, On the device)
     TCHAR configuration[MAX_PATH];
@@ -151,6 +165,8 @@ class FlightSyncJob final : public Job {
       SetStatus("Aircraft: sending " + std::to_string(done + 1) + " of " + std::to_string(total) + "...");
     };
     aircraft.whole_archive = false;
+    // a profile may be saved while the job runs (problem 15): only those of an earlier run count as closed
+    aircraft.closed_through = ClosedThroughFor(program_start, 0);
     std::string access;  // refreshed once for both kinds
     env.access = &access;
     aircraft.access = &access;
@@ -165,6 +181,13 @@ class FlightSyncJob final : public Job {
         }
       }
       SetStatus(text);
+      for (const SyncReport& r : reports) {
+        if (r.young) {
+          // a file too young to send now: one more run once it has settled
+          RequestSyncAfterLanding(static_cast<int64_t>(time(nullptr)) + kSettleSeconds + 1);
+          break;
+        }
+      }
     }
   }
 
@@ -246,6 +269,20 @@ void SyncTick(bool hold) {
   }
 }
 
+std::string DescribeReport(const SyncReport& r, const char* title) {
+  return Describe(r, title);
+}
+
+void NoteLoggerClosed(int64_t at_s) {
+  int64_t current = logger_closed.load();
+  while (at_s > current && !logger_closed.compare_exchange_weak(current, at_s)) {
+  }
+}
+
+int64_t ClosedThroughFor(int64_t program_start_s, int64_t logger_closed_s) {
+  return std::max(program_start_s - 1, logger_closed_s);
+}
+
 std::string SyncStatePath() {
   return PrivatePath("soarsync-flights.txt");
 }
@@ -273,5 +310,32 @@ bool SyncRunning() {
 }
 
 }  // namespace soarsync
+
+#ifndef DOCTEST_CONFIG_DISABLE
+#include <doctest/doctest.h>
+
+TEST_CASE("SoarSync flights: what the pilot reads, and which files count as closed") {
+  using namespace soarsync;
+
+  SUBCASE("a flight too freshly written is announced, not called nothing new (problem 19)") {
+    SyncReport r;
+    r.nothing_to_do = true;
+    r.young = 1;
+    CHECK(DescribeReport(r, "Flights") == "Flights: 1 just written, sent in a minute");
+    r.young = 0;
+    CHECK(DescribeReport(r, "Flights") == "Flights: nothing new to send");
+    SyncReport s;
+    s.sent = 1;
+    s.young = 2;
+    CHECK(DescribeReport(s, "Flights") == "Flights: 1 sent, 2 in a minute");
+  }
+
+  SUBCASE("files of an earlier run of the program, or closed by the logger, are closed") {
+    CHECK(ClosedThroughFor(1000, 0) == 999);       // written before this run started
+    CHECK(ClosedThroughFor(1000, 1500) == 1500);   // the logger closed a file at 1500
+    CHECK(ClosedThroughFor(1000, 900) == 999);
+  }
+}
+#endif  // DOCTEST_CONFIG_DISABLE
 
 #endif  // UNICODE

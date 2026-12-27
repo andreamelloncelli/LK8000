@@ -198,7 +198,11 @@ SyncReport RunSyncImpl(SyncEnv& env) {
   ScanOptions options;
   options.listed_from = archive ? INT64_MIN : state.since;
   options.stopped = ending;
+  options.closed_through = env.closed_through;
+  size_t young = 0;
+  options.young = &young;
   const std::vector<FlightFile> files = kind.scan(env.logger_folder, cache, start, options);
+  report.young = static_cast<int>(young);
   cache.Save(env.cache_path);
   if (ending()) {
     report.stopped_by = "stopped";
@@ -642,6 +646,23 @@ TEST_CASE("SoarSync file sync, flights kind" * doctest::skip(kSyncTestsOnDevice)
     env.whole_archive = true;
     r = RunSync(env);
     CHECK(r.sent == 1);
+  }
+
+  SUBCASE("a flight the logger closed moments ago goes on the first run (problem 19)") {
+    Folder f;
+    FakeServer server;
+    int64_t clock = kNow;
+    Pair(f, kNow - 3600);
+    f.Flight("just.igc", "Ajust\r\n", kNow - 5);
+    SyncEnv env = Env(f, server, &clock);
+    SyncReport r = RunSync(env);
+    CHECK(r.nothing_to_do);  // nobody said the file is closed: it may still be written
+    CHECK(r.young == 1);
+    CHECK(server.calls.empty());
+    env.closed_through = kNow - 5;  // the logger closed it
+    r = RunSync(env);
+    CHECK(r.sent == 1);
+    CHECK(r.young == 0);
   }
 
   SUBCASE("a flight the server already has is confirmed without upload") {

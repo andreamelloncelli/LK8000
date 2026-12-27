@@ -234,7 +234,10 @@ std::vector<FlightFile> ScanAircraft(const std::string& folder, int64_t now, con
     }
     const int64_t mtime = static_cast<int64_t>(st.st_mtime);
     const int64_t age = now - mtime;
-    if (age >= 0 && age < kSettleSeconds) {
+    if (age >= 0 && age < kSettleSeconds && mtime > options.closed_through) {
+      if (options.young) {
+        ++*options.young;
+      }
       continue;  // just saved: the run after the save comes 61 s later
     }
     auto bytes = ReadSmall(path);

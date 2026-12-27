@@ -514,8 +514,11 @@ static void internal_StopLogger() {
   igc_writer_ptr = nullptr;
   LoggerBuffer.clear();
 #ifndef UNICODE
-  // the file is closed and signed now; sending waits a little for the landing to settle
-  soarsync::RequestSyncAfterLanding(static_cast<int64_t>(time(nullptr)) + 75);
+  // the file is closed and signed now: it counts as closed at once (problem 19); the automatic run
+  // waits a little for the landing to settle
+  const int64_t now = static_cast<int64_t>(time(nullptr));
+  soarsync::NoteLoggerClosed(now);
+  soarsync::RequestSyncAfterLanding(now + 75);
 #endif
 }
 
