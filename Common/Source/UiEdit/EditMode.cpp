@@ -4,8 +4,8 @@
    See CREDITS.TXT file for authors and copyrights
 */
 
-// UiEdit (edit mode): the on/off state, the menu command, the take-off
-// switch-off and the long press on a bottom-bar box.
+// UiEdit (edit mode): the on/off state, the menu command and the long press
+// on a bottom-bar box, the stripe name or a value over the map.
 
 #include "externs.h"
 #include "MapWindow.h"
@@ -30,17 +30,6 @@ namespace {
 // Written on the main thread, read also by the draw thread.
 std::atomic<bool> edit_mode_on{false};
 
-bool IsFlying() {
-  return CALCULATED_INFO.Flying;
-}
-
-void SwitchOff() {
-  if (edit_mode_on.exchange(false)) {
-    DoStatusMessage(_T("Edit mode off"));
-    MapWindow::RefreshMap();
-  }
-}
-
 Fly CurrentFly() {
   switch (MapWindow::mode.Fly()) {
     case MapWindow::Mode::MODE_FLY_CIRCLING:
@@ -57,29 +46,22 @@ Fly CurrentFly() {
 }  // namespace
 
 bool IsActive() {
-  return edit_mode_on && !IsFlying();
+  return edit_mode_on;
+}
+
+void BeginFrame() {
+  Registry().BeginFrame();
 }
 
 bool OnService(const TCHAR* misc) {
-  if (!misc) {
+  if (!misc || _tcscmp(misc, _T("UIEDIT")) != 0) {
     return false;
   }
-  if (_tcscmp(misc, _T("TAKEOFF")) == 0) {
-    SwitchOff();
-    return false;  // normal take-off handling goes on
-  }
-  if (_tcscmp(misc, _T("UIEDIT")) != 0) {
-    return false;
-  }
-  if (edit_mode_on) {
-    SwitchOff();
-  } else if (IsFlying()) {
-    DoStatusMessage(_T("Edit mode: not in flight"));
-  } else {
-    edit_mode_on = true;
-    DoStatusMessage(_T("Edit mode on"));
-    MapWindow::RefreshMap();
-  }
+  // Also in flight (decided 2026-12-29): entering it takes several menu steps.
+  const bool on = !edit_mode_on;
+  edit_mode_on = on;
+  DoStatusMessage(on ? _T("Edit mode on") : _T("Edit mode off"));
+  MapWindow::RefreshMap();
   return true;
 }
 
@@ -87,19 +69,25 @@ bool OnLongPress(const POINT& pos, int interval_ms) {
   if (!edit_mode_on) {
     return false;
   }
-  if (IsFlying()) {
-    SwitchOff();  // the take-off event was missed: never act in flight
-    return false;
-  }
   if (interval_ms < CustomKeyTime || MapWindow::mode.AnyPan() || ButtonLabel::IsVisible()) {
     return false;
   }
+  Target target;
   const int box = MapWindow::BottomBarBoxAt(pos);
-  const Target target = TargetForBottomBox(BottomMode, box, CurrentFly());
+  if (box >= 0) {
+    target = TargetForBottomBox(BottomMode, box, CurrentFly());
+  } else {
+    const Zone zone = Registry().Hit(pos.x, pos.y, NIBLSCALE(4));
+    target = (zone == Zone::StripeName) ? TargetForStripeName(BottomMode) : TargetForOverlay(zone);
+  }
   if (target.dialog == Dialog::None) {
     return false;
   }
   PlayResource(TEXT("IDR_WAV_CLICK"));  // the press acts on release: confirm it
+  if (target.dialog == Dialog::FixedStripeHint) {
+    DoStatusMessage(_T("Fixed values: hold the stripe name to set the bar"));
+    return true;
+  }
   Open(target);
   MapWindow::RefreshMap();
   return true;

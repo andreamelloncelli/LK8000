@@ -75,21 +75,56 @@ Target TargetForBottomBox(int stripe, int box, Fly fly) {
       }
       return InfoBoxTarget(PageForFly(fly), box - kInfoBoxFields);
     default: {
-      // Fixed stripes: their values are not configurable, only whether the
-      // stripe is shown.
+      // Fixed stripes: their values are not configurable. The stripe itself
+      // is set from its name above the bar (TargetForStripeName).
       Target t;
-      t.dialog = Dialog::BottomBar;
-      t.form = _T("frmSetBottomBar");
-      t.control = _T("prpConfBB") + to_tstring(stripe);
+      t.dialog = Dialog::FixedStripeHint;
       return t;
     }
   }
+}
+
+Target TargetForStripeName(int stripe) {
+  if (stripe < 0 || stripe > Stripe::LAST) {
+    return {};
+  }
+  Target t;
+  t.dialog = Dialog::BottomBar;
+  t.form = _T("frmSetBottomBar");
+  t.control = _T("prpConfBB") + to_tstring(stripe);  // on/off: focus only
+  return t;
+}
+
+Target TargetForOverlay(Zone zone) {
+  const TCHAR* control = nullptr;
+  switch (zone) {
+    case Zone::TopLeft: control = _T("prpTopLeft"); break;
+    case Zone::TopMid: control = _T("prpTopMid"); break;
+    case Zone::TopRight: control = _T("prpTopRight"); break;
+    case Zone::RightTop: control = _T("prpRightTop"); break;
+    case Zone::RightMid: control = _T("prpRightMid"); break;
+    case Zone::RightBottom: control = _T("prpRightBottom"); break;
+    case Zone::LeftTop: control = _T("prpLeftTop"); break;
+    case Zone::LeftMid: control = _T("prpLeftMid"); break;
+    case Zone::LeftBottom: control = _T("prpLeftBottom"); break;
+    case Zone::LeftDown: control = _T("prpLeftDown"); break;
+    default: return {};
+  }
+  Target t;
+  t.dialog = Dialog::Overlays;
+  t.form = _T("frmSetOverlays");
+  t.control = control;
+  // The three top items are on/off switches in dlgOverlays: a click would
+  // toggle them, so they get the focus only.
+  t.open_list = zone != Zone::TopLeft && zone != Zone::TopMid && zone != Zone::TopRight;
+  return t;
 }
 
 }  // namespace UiEdit
 
 #ifndef DOCTEST_CONFIG_DISABLE
 #include <doctest/doctest.h>
+#include <utility>
 
 using UiEdit::Dialog;
 using UiEdit::Fly;
@@ -137,15 +172,44 @@ TEST_CASE("UiEdit bottom-bar targets") {
     CHECK(TargetForBottomBox(Stripe::CUS, 9, Fly::Other).control == _T("prpInfoBoxAux1"));
   }
 
-  SUBCASE("fixed stripes open the bottom bar dialog, focus only") {
+  SUBCASE("fixed-stripe boxes give the hint, no dialog") {
     for (int stripe = Stripe::CRU_FIXED; stripe <= Stripe::SYS; ++stripe) {
       auto t = TargetForBottomBox(stripe, 3, Fly::Cruise);
+      CHECK(t.dialog == Dialog::FixedStripeHint);
+      CHECK(t.form.empty());
+    }
+  }
+
+  SUBCASE("stripe name opens the bottom bar dialog on that stripe, focus only") {
+    for (int stripe = 0; stripe <= Stripe::LAST; ++stripe) {
+      auto t = UiEdit::TargetForStripeName(stripe);
       CHECK(t.dialog == Dialog::BottomBar);
       CHECK(t.form == _T("frmSetBottomBar"));
-      CHECK(t.frame.empty());
       CHECK(t.control == _T("prpConfBB") + to_tstring(stripe));
       CHECK_FALSE(t.open_list);
     }
+    CHECK(UiEdit::TargetForStripeName(Stripe::LAST + 1).dialog == Dialog::None);
+  }
+
+  SUBCASE("overlay zones open the overlays dialog, list open except on/off switches") {
+    using UiEdit::Zone;
+    const std::pair<Zone, const TCHAR*> table[] = {
+        {Zone::TopLeft, _T("prpTopLeft")},       {Zone::TopMid, _T("prpTopMid")},
+        {Zone::TopRight, _T("prpTopRight")},     {Zone::RightTop, _T("prpRightTop")},
+        {Zone::RightMid, _T("prpRightMid")},     {Zone::RightBottom, _T("prpRightBottom")},
+        {Zone::LeftTop, _T("prpLeftTop")},       {Zone::LeftMid, _T("prpLeftMid")},
+        {Zone::LeftBottom, _T("prpLeftBottom")}, {Zone::LeftDown, _T("prpLeftDown")},
+    };
+    for (const auto& [zone, control] : table) {
+      auto t = UiEdit::TargetForOverlay(zone);
+      CHECK(t.dialog == Dialog::Overlays);
+      CHECK(t.form == _T("frmSetOverlays"));
+      CHECK(t.control == control);
+      const bool on_off = zone == Zone::TopLeft || zone == Zone::TopMid || zone == Zone::TopRight;
+      CHECK(t.open_list == !on_off);
+    }
+    CHECK(UiEdit::TargetForOverlay(Zone::None).dialog == Dialog::None);
+    CHECK(UiEdit::TargetForOverlay(Zone::StripeName).dialog == Dialog::None);
   }
 
   SUBCASE("outside the bar or unknown stripe: no target") {

@@ -8,6 +8,7 @@
 
 #include "utils/lookup_table.h"
 #include "externs.h"
+#include "UiEdit/Hooks.h"
 #include "RGB.h"
 #include "Bitmaps.h"
 
@@ -81,6 +82,7 @@ void MapWindow::LKWriteText(LKSurface& Surface, const TCHAR* wText, int x, int y
             y -= tsize.cy / 2;
             break;
     }
+    UiEdit::RecordText(x, y, tsize.cx, tsize.cy); // edit mode zones (UiEdit/README.md)
 
     Surface.SetBackgroundTransparent();
 

@@ -851,6 +851,7 @@ add_library( LK8000 SHARED
     Common/Source/UiEdit/EditMode.cpp
     Common/Source/UiEdit/Opener.cpp
     Common/Source/UiEdit/Look.cpp
+    Common/Source/UiEdit/Zones.cpp
     Common/Source/Tracking/TrackingSettings.cpp
     Common/Source/Tracking/SkylinesGlue.cpp
     Common/Source/Tracking/FFVLTracking.cpp

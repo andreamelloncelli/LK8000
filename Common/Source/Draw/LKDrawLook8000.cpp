@@ -9,6 +9,7 @@
 */
 
 #include "externs.h"
+#include "UiEdit/Hooks.h"
 #include "LKInterface.h"
 #include "Logger.h"
 #include "LKProcess.h"
@@ -91,6 +92,7 @@ void MapWindow::DrawTextOrBitmap(LKSurface& Surface, const TCHAR* wText, int x, 
  * @rc : Screen rect, ex. 0 800  0 480
  */
 void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
+    UiEdit::ZoneScope overlay_zone; // edit mode: texts below record their zone (UiEdit/README.md)
 
     // Locals
     LKSurface::OldFont oldfont;
@@ -250,6 +252,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
 
     int OverTargetIndex = GetTargetIndex();
 
+    UiEdit::SetZone(UiEdit::Zone::TopLeft); // edit mode zone (UiEdit/README.md)
     // Waypoint name and distance
     Surface.SelectObject(LK8OverlayMediumFont);
 
@@ -298,6 +301,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
         }
     }
 
+    UiEdit::SetZone(UiEdit::Zone::TopRight); // edit mode zone (UiEdit/README.md)
     //
     // TARGET DISTANCE
     //
@@ -353,6 +357,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
     }
     _skip_TopRight:
 
+    UiEdit::SetZone(UiEdit::Zone::TopMid); // edit mode zone (UiEdit/README.md)
     //
     // BEARING DIFFERENCE   displayed only when not circling
     //
@@ -373,6 +378,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
     // For paragliders, average efficiency and arrival destination
     //
 
+    UiEdit::SetZone(UiEdit::Zone::None); // edit mode zone (UiEdit/README.md)
     rcx = rightmargin;
 
     // moved out from task paragliders stuff - this is painted on the right
@@ -513,6 +519,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
             int unit_len = 0;
             bmpValue = BmpNone;
             bmpTitle = BmpNone;
+            UiEdit::SetZone(UiEdit::Zone::RightMid); // edit mode zone (UiEdit/README.md)
             if (isOverlayHidden(Overlay_RightMid)) goto _skip_glider_RightMid;
             if (isOverlayCustom(Overlay_RightMid)) {
                 LKFormatValue(getCustomOverlay(Overlay_RightMid), true, BufferValue, BufferUnit, BufferTitle,&bmpValue,&bmpTitle);
@@ -548,6 +555,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
             // (GLIDERS) ALTITUDE DIFFERENCE  at current MC
             //
             unit_len =0;
+            UiEdit::SetZone(UiEdit::Zone::RightBottom); // edit mode zone (UiEdit/README.md)
             if (isOverlayHidden(Overlay_RightBottom)) goto _skip_glider_RightBottom;
             bmpValue = BmpNone;
             bmpTitle = BmpNone;
@@ -593,6 +601,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
             lk::strcpy(BufferTitle, _T(""));
             lk::strcpy(BufferUnit, _T(""));
             Surface.SelectObject(LK8OverlayBigFont);
+            UiEdit::SetZone(UiEdit::Zone::RightMid); // edit mode zone (UiEdit/README.md)
             if (isOverlayHidden(Overlay_RightMid)) goto _skip_para_RightMid;
             bmpValue = BmpNone;
             bmpTitle = BmpNone;
@@ -631,6 +640,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
             lk::strcpy(BufferTitle, _T(""));
             lk::strcpy(BufferUnit, _T(""));
             // Altitude difference with current MC
+            UiEdit::SetZone(UiEdit::Zone::RightBottom); // edit mode zone (UiEdit/README.md)
             if (isOverlayHidden(Overlay_RightBottom)) goto _skip_para_RightBottom;
             bmpValue = BmpNone;
             bmpTitle = BmpNone;
@@ -674,6 +684,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
         }
     } // end no UseGates()
 
+    UiEdit::SetZone(UiEdit::Zone::RightTop); // edit mode zone (UiEdit/README.md)
     int right_m = rightmargin;
     if (ActiveTaskPoint != 0 || !UseGates()) {
         if ( (ISGLIDER || ISPARAGLIDER) && !isOverlayHidden(Overlay_RightTop)) {
@@ -762,6 +773,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
     else
         rcx = leftmargin;
 
+    UiEdit::SetZone(UiEdit::Zone::LeftTop); // edit mode zone (UiEdit/README.md)
     //
     // LEFT TOP
     //
@@ -798,6 +810,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
         }
     } // LeftTop
 
+    UiEdit::SetZone(UiEdit::Zone::LeftMid); // edit mode zone (UiEdit/README.md)
     //
     // LEFT MID
     //
@@ -842,6 +855,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
 
     } // LeftMid
 
+    UiEdit::SetZone(UiEdit::Zone::LeftBottom); // edit mode zone (UiEdit/README.md)
     //
     // LEFT BOTTOM
     //
@@ -877,6 +891,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
         }
     }
 
+    UiEdit::SetZone(UiEdit::Zone::TopRight); // edit mode zone (UiEdit/README.md)
     //
     // CLOCK
     //
@@ -898,6 +913,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
 
     }
 
+    UiEdit::SetZone(UiEdit::Zone::LeftDown); // edit mode zone (UiEdit/README.md)
     //
     // LEFT DOWN (wind)
     //

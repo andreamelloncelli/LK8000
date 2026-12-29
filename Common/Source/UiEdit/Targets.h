@@ -5,13 +5,14 @@
 */
 
 // UiEdit (edit mode), pure part: which setup page and field belong to a
-// bottom-bar box. No window or dialog code here, so it is unit-tested alone.
+// bottom-bar box, the stripe name or a value over the map. Unit-tested alone.
 
 #ifndef UIEDIT_TARGETS_H
 #define UIEDIT_TARGETS_H
 
 #include <tchar.h>
 #include "Util/tstring.hpp"
+#include "Zones.h"
 
 namespace UiEdit {
 
@@ -29,7 +30,8 @@ constexpr int LAST = 9;
 // Flight mode as GetInfoboxType sees it (MapWindow::mode.Fly()).
 enum class Fly { Circling, Cruise, FinalGlide, Other };
 
-enum class Dialog { None, Configuration, BottomBar };
+// FixedStripeHint: no dialog, only a message pointing to the stripe name.
+enum class Dialog { None, Configuration, BottomBar, Overlays, FixedStripeHint };
 
 struct Target {
   Dialog dialog = Dialog::None;
@@ -41,6 +43,12 @@ struct Target {
 
 // stripe: BottomMode; box: 0-based box index as drawn (row * cols + col).
 Target TargetForBottomBox(int stripe, int box, Fly fly);
+
+// The stripe name / map scale above the bar: the bottom bar dialog.
+Target TargetForStripeName(int stripe);
+
+// A value over the map; Zone::StripeName is handled by TargetForStripeName.
+Target TargetForOverlay(Zone zone);
 
 }  // namespace UiEdit
 

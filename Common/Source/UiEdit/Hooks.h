@@ -14,6 +14,7 @@
 #include <tchar.h>
 #include "ScreenGeometry.h"
 #include "Screen/Point.hpp"
+#include "Zones.h"
 
 class LKSurface;
 class LKColor;
@@ -22,11 +23,10 @@ class WndFrame;
 
 namespace UiEdit {
 
-// Edit mode is on and the aircraft is not flying.
+// Edit mode is on (on the ground and in flight).
 bool IsActive();
 
-// InputEvents::eventService: "UIEDIT" toggles (returns true, handled);
-// "TAKEOFF" switches edit mode off (returns false, normal handling goes on).
+// InputEvents::eventService: "UIEDIT" toggles (returns true, handled).
 bool OnService(const TCHAR* misc);
 
 // MapWindow::_OnLButtonUp: true if the long press was taken.
@@ -42,6 +42,16 @@ void TakeConfigStartPage(short config_mode, WndFrame* const frames[], size_t cou
 // WndForm::ShowModal: focuses the pending field of this form, if any, and
 // opens its value list when asked.
 void ApplyPendingFocus(WndForm& form);
+
+// RenderMapWindow, before drawing: publishes the zones of the last frame.
+void BeginFrame();
+
+// LKWriteText: records a drawn text for the current zone, if any.
+inline void RecordText(int x, int y, int cx, int cy) {
+  if (CurrentZone() != Zone::None) {
+    Registry().Record(CurrentZone(), x, y, cx, cy);
+  }
+}
 
 }  // namespace UiEdit
 

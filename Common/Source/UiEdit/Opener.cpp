@@ -29,14 +29,23 @@ constexpr short kSystemConfiguration = 0;  // CONFIGMODE_SYSTEM
 }  // namespace
 
 bool Open(const Target& target) {
-  if (target.dialog == Dialog::None) {
+  if (target.dialog == Dialog::None || target.dialog == Dialog::FixedStripeHint) {
     return false;
   }
-  pending = target;
   if (target.dialog == Dialog::Configuration) {
-    SystemConfiguration(kSystemConfiguration);
+    pending = target;
+    SystemConfiguration(kSystemConfiguration);  // checks the in-flight lock itself
   } else {
-    dlgBottomBarShowModal();
+    if (LockSettingsInFlight && CALCULATED_INFO.Flying) {
+      DoStatusMessage(TEXT("Settings locked in flight"));  // as SystemConfiguration
+      return false;
+    }
+    pending = target;
+    if (target.dialog == Dialog::Overlays) {
+      dlgOverlaysShowModal();
+    } else {
+      dlgBottomBarShowModal();
+    }
   }
   pending.reset();  // never leaks into a later dialog
   return true;

@@ -33,7 +33,7 @@ was opened before.
 | TRM/CRU/FIN box 9-10 | same page as boxes 1-8 | no field (these boxes have no setting) |
 | Bottom-bar box of a fixed stripe (NAV, ALT, STA, TSK, ATN, SYS) | nothing: a short message, "Fixed values: hold the stripe name to set the bar" | - |
 | Stripe name and map scale, above the bar on the right ("NAV1", "TERRAIN? CRU7", the scale) | Bottom bar dialog | prpConfBB{current stripe}, focus only (on/off) |
-| A value over the map (overlay) | Map overlays dialog | its field (prpTopLeft, prpTopMid, prpTopRight, prpRightTop, prpRightMid, prpRightBottom, prpLeftTop, prpLeftMid, prpLeftBottom, prpLeftDown), value list open |
+| A value over the map (overlay) | Map overlays dialog | its field (prpRightTop, prpRightMid, prpRightBottom, prpLeftTop, prpLeftMid, prpLeftBottom, prpLeftDown: value list open; prpTopLeft, prpTopMid, prpTopRight are on/off switches: focus only, and prpTopMid is hidden in that dialog, so nothing is focused) |
 
 Overlay mapping, by the section of DrawLook8000 that draws the text:
 target name and start gate text = TopLeft; target distance = TopRight;
@@ -141,7 +141,8 @@ Unit tests (doctest, at start-up):
 1. Every stripe and box maps as in the table, including AUX boxes 9-10 for
    each flight mode; fixed-stripe boxes give the hint, no dialog.
 2. Stripe name maps to frmSetBottomBar / prpConfBB{stripe}, focus only.
-3. Every overlay zone maps to frmSetOverlays and its field, list open.
+3. Every overlay zone maps to frmSetOverlays and its field; list open except
+   for the three top on/off switches.
 4. Zone registry: a published frame is hit, the building frame is not, the
    stripe name wins over an overlapping overlay, a point outside misses,
    BeginFrame with nothing recorded publishes nothing.

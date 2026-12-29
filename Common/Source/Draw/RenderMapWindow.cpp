@@ -7,6 +7,7 @@
 */
 
 #include "externs.h"
+#include "UiEdit/Hooks.h"
 #include "Time/PeriodClock.hpp"
 
 PeriodClock MapWindow::timestamp_newdata;
@@ -83,6 +84,7 @@ void MapWindow::RenderMapWindow(LKSurface& Surface, const RECT& rc)
 	FastZoom=true;
   }
 
+  UiEdit::BeginFrame(); // edit mode: publish the zones of the last frame (UiEdit/README.md)
   RenderMapWindowBg(Surface, rc);
 
   // No reason to check for bigzoom here, because we are not drawing the map

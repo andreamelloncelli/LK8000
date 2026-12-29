@@ -7,6 +7,7 @@
 */
 
 #include "externs.h"
+#include "UiEdit/Hooks.h"
 #include "Logger.h"
 #include "RGB.h"
 #include "RasterTerrain.h"
@@ -267,6 +268,7 @@ _skip2:
     PixelScalar text_y = mapscale_bottom_margin + NIBLSCALE(4);
     PixelScalar text_x = ScaleLineBck[0].left - NIBLSCALE(1);
 
+    UiEdit::ZoneScope stripe_zone(UiEdit::Zone::StripeName); // edit mode (UiEdit/README.md)
     Surface.GetTextSize(Scale, &tsize);
     LKWriteText(Surface, Scale, text_x - tsize.cx, text_y - (tsize.cy * 2), WTMODE_OUTLINED, WTALIGN_LEFT, mapscalecolor, true);
 
