@@ -42,6 +42,9 @@ class bottom_bar final {
 
   void refresh_layout(LKSurface& Surface, const PixelRect& rc);
 
+  /** @brief Box index under a point, as numbered by draw_box, or -1 outside the boxes. */
+  int box_at(const RasterPoint& pt) const;
+
  private:
   static unsigned get_current_mode();
 

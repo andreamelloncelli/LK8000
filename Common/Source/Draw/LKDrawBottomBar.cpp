@@ -6,6 +6,7 @@
    $Id$
 */
 
+#include "externs.h"
 #include "MapWindow.h"
 #include "BottomBar/BottomBar.h"
 #include "DoInits.h"
@@ -46,6 +47,14 @@ void MapWindow::ResetBottomBarDrawer() {
   const std::lock_guard lock(bottom_bar_mutex);
   bottom_bar_ptr = nullptr;
   last_bottom_bar_size = 0;
+}
+
+int MapWindow::BottomBarBoxAt(const POINT& pt) {
+  if (!DrawBottom) {
+    return -1;  // no bar on screen, the drawer may be stale
+  }
+  const std::lock_guard lock(bottom_bar_mutex);
+  return bottom_bar_ptr ? bottom_bar_ptr->box_at(pt) : -1;
 }
 
 unsigned MapWindow::GetBottomBarSize() {

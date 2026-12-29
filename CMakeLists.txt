@@ -847,6 +847,10 @@ add_library( LK8000 SHARED
     Common/Source/SoarSync/SessionLog.cpp
     Common/Source/SoarSync/QrMatrix.cpp
     Common/Source/SoarSync/QrCodeGen.cpp
+    Common/Source/UiEdit/Targets.cpp
+    Common/Source/UiEdit/EditMode.cpp
+    Common/Source/UiEdit/Opener.cpp
+    Common/Source/UiEdit/Look.cpp
     Common/Source/Tracking/TrackingSettings.cpp
     Common/Source/Tracking/SkylinesGlue.cpp
     Common/Source/Tracking/FFVLTracking.cpp

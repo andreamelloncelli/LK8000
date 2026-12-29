@@ -7,6 +7,7 @@
 */
 
 #include "externs.h"
+#include "UiEdit/Hooks.h"
 #include "InputEvents.h"
 #include "LKInterface.h"
 #include "Terrain.h"
@@ -1885,6 +1886,7 @@ void InputEvents::eventRestartCommPorts(const TCHAR *misc) { // 100211
 // Simple events with no arguments.
 // USE SERVICE EVENTS INSTEAD OF CREATING NEW EVENTS!
 void InputEvents::eventService(const TCHAR *misc) {
+  if (UiEdit::OnService(misc)) return; // edit mode (UiEdit/README.md)
 
   if (_tcscmp(misc, TEXT("TAKEOFF")) == 0) {
 	// No MESSAGE on screen, only a sound

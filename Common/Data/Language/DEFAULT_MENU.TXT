@@ -1096,8 +1096,9 @@ location=9
 mode=Config2
 type=key
 data=11
-event=Null
-label=
+event=Service UIEDIT
+event=Mode default
+label=Edit\nmode
 location=10
 
 mode=Config2

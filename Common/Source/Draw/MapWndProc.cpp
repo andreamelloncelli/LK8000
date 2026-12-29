@@ -7,6 +7,7 @@
 */
 
 #include "externs.h"
+#include "UiEdit/Hooks.h"
 #include "LKInterface.h"
 #include "McReady.h"
 #include "InputEvents.h"
@@ -573,6 +574,8 @@ void MapWindow::_OnLButtonUp(const POINT& Pos) {
 
             // end aircraft icon check
         }
+
+        if (gestDist < GestureSize && UiEdit::OnLongPress(Pos, dwInterval)) return; // edit mode (UiEdit/README.md)
 
         // MultiMap custom specials, we use same geometry of MSM_MAP
 

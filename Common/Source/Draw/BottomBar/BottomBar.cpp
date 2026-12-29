@@ -15,6 +15,7 @@
 #include "LKObjects.h"
 #include "Asset.hpp"
 #include "LKInterface.h"
+#include "UiEdit/Hooks.h"
 #ifndef UNICODE
 #include "Util/UTF8.hpp"
 #endif
@@ -100,7 +101,25 @@ void bottom_bar::refresh_layout(LKSurface& Surface, const PixelRect& rect) {
   _screen_rect = rect;
 }
 
+int bottom_bar::box_at(const RasterPoint& pt) const {
+  if (_col_count == 0 || _box_size.cx <= 0 || _box_size.cy <= 0) {
+    return -1;
+  }
+  const int dx = pt.x - _rect.left;
+  const int dy = pt.y - _rect.top - IBLSCALE(2);  // same offset as draw_box
+  if (dx < 0 || dy < 0) {
+    return -1;
+  }
+  const unsigned col = dx / _box_size.cx;
+  const unsigned row = dy / _box_size.cy;
+  if (col >= _col_count || row >= _row_count) {
+    return -1;
+  }
+  return row * _col_count + col;
+}
+
 void bottom_bar::fill_background(LKSurface& Surface) {
+  if (UiEdit::FillBottomBar(Surface, _rect, _text_color)) return; // edit mode colour (UiEdit/README.md)
   const auto& brush_bar = INVERTCOLORS ? LKBrush_Black : LKBrush_Nlight;
 
   if (LKSurface::AlphaBlendSupported() && MapSpaceMode == MSM_MAP && BarOpacity < 100) {

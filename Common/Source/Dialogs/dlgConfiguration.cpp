@@ -8,6 +8,7 @@
 
 
 #include "externs.h"
+#include "UiEdit/Hooks.h"
 #include "Terrain.h"
 #include "LKProcess.h"
 #include "dlgTools.h"
@@ -3396,6 +3397,7 @@ void dlgConfigurationShowModal(short mode){
     lst->ResetList();
   }
 
+  UiEdit::TakeConfigStartPage(configMode, wConfig, std::size(wConfig), config_page[configMode]); // edit mode (UiEdit/README.md)
   NextPage(pForm.get(), 0);
 
   taskchanged = false;

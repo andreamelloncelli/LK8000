@@ -7,6 +7,7 @@
 */
 
 #include "externs.h"
+#include "UiEdit/Hooks.h"
 #include "WindowControls.h"
 #include "Message.h"
 #include "LKObjects.h"
@@ -1765,6 +1766,7 @@ int WndForm::ShowModal(void) {
     }
 
     Redraw();
+    UiEdit::ApplyPendingFocus(*this); // edit mode (UiEdit/README.md)
 
     LKASSERT(event_queue);
 #if defined(ANDROID) || defined(USE_POLL_EVENT) || defined(ENABLE_SDL) || defined(NON_INTERACTIVE)

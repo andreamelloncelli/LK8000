@@ -989,6 +989,7 @@ private:
 
 public:  
   static unsigned GetBottomBarSize();
+  static int BottomBarBoxAt(const POINT& pt); // box under pt, -1 if none (UiEdit)
 
 public:
 

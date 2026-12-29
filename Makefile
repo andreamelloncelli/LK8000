@@ -1309,6 +1309,10 @@ TRACKING := \
 	$(SRC)/SoarSync/SessionLog.cpp \
 	$(SRC)/SoarSync/QrMatrix.cpp \
 	$(SRC)/SoarSync/QrCodeGen.cpp \
+	$(SRC)/UiEdit/Targets.cpp \
+	$(SRC)/UiEdit/EditMode.cpp \
+	$(SRC)/UiEdit/Opener.cpp \
+	$(SRC)/UiEdit/Look.cpp \
 	$(SRC_TRACKING)/Tracking.cpp \
 	$(SRC_TRACKING)/TrackingSettings.cpp \
 	$(SRC_TRACKING)/LiveTrack24V1Handler.cpp \

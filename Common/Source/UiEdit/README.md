@@ -1,6 +1,6 @@
 # UiEdit: edit mode for the map screen
 
-Status: specification after Fable's plan review (2026-12-29), decisions applied.
+Status: v1 implemented on branch ui (2026-12-29), after Fable's plan review.
 Branch: ui. Test app: LK8000-ui (package org.lk8000.ui), built by
 .github/workflows/android-ui-apk.yml and published to the pre-release ui-test.
 
@@ -29,7 +29,8 @@ Everything lives in Common/Source/UiEdit/, one job per file:
 
 | File | Job |
 |---|---|
-| EditMode.h/.cpp | The on/off state (atomic), ground check, the menu command, status messages. |
+| Hooks.h | The only header included by LK8000's own files: the functions called by the hooks below. |
+| EditMode.h/.cpp | The on/off state (atomic), ground check, the menu command, status messages. | Also the long press. |
 | Targets.h/.cpp | Pure mapping, no UI: from "what was touched" (bottom-bar stripe and box, flight mode) to a Target {dialog, config frame, control name, open list}. Unit-tested with doctest. |
 | Opener.h/.cpp | Opens the dialog of a Target (SystemConfiguration(0) for setup pages, dlgBottomBarShowModal for stripes), with a pending start frame and a pending focus/list for the named control. |
 | Look.h/.cpp | Draws the bottom-bar background in edit mode (colour, e-ink variant). |
@@ -82,7 +83,8 @@ is off, so behaviour without edit mode is unchanged.
    "UIEDIT" toggles the mode (handled, returns). "TAKEOFF" (the glide
    computer event, run on the main thread from ProcessTimer) switches the mode
    off with a message and lets the normal take-off handling go on.
-8. Data, not code: Common/Distribution/LK8000/_System/DEFAULT_MENU.TXT, menu
+8. Data, not code: Common/Data/Language/DEFAULT_MENU.TXT (linked from
+   Common/Distribution/LK8000/_System/), menu
    Config2, location 10 (today an empty button): `event=Service UIEDIT`,
    `event=Mode default`, label "Edit\nmode". On Android the file ships in the
    assets (build.gradle, task syncAsset).
