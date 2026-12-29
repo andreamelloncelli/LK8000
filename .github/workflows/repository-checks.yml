@@ -1,0 +1,14 @@
+name: Repository checks
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  backup-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Soar Studio private files never leave the phone
+        run: python3 Scripts/tests/check_backup_rules.py
