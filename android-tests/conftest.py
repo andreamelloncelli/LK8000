@@ -57,6 +57,14 @@ def clear_data(dev, package=PACKAGE):
     dev.sh(f"rm -rf /sdcard/Android/data/{package}")
 
 
+def revoke_all(dev, package=PACKAGE):
+    for perm, since in RUNTIME_PERMISSIONS:
+        if dev.api >= since:
+            dev.sh(f"pm revoke {package} {perm}")
+    if dev.api >= 30:
+        dev.sh(f"pm clear-permission-flags {package} android.permission.ACCESS_FINE_LOCATION user-set user-fixed")
+
+
 def grant_all(dev, package=PACKAGE, except_=()):
     for perm, since in RUNTIME_PERMISSIONS:
         if dev.api >= since and perm not in except_:
@@ -88,6 +96,7 @@ def clean(dev, installed):
     """Clean app state with no permission granted (permission tests answer the dialogs themselves)."""
     dev.stop()
     clear_data(dev)
+    revoke_all(dev)
     dev.shots.clear()
     dev.logcat_clear()
     yield dev

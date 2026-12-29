@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write   # the reports go to the emulator-tests pre-release
 
 jobs:
   emulator:
@@ -75,6 +75,20 @@ jobs:
                       "skipped" if case.find("skipped") is not None else "passed"
               print(f"- {state}: {case.get('classname')}.{case.get('name')} ({float(case.get('time', 0)):.0f}s)")
           EOF
+
+      # A fixed pre-release, so the reports can be opened from one link without signing in.
+      - name: Publish the report to the emulator-tests pre-release
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd android-tests/out && zip -qr "$GITHUB_WORKSPACE/report-api-${{ matrix.api }}.zip" . -x 'apks/*' 'certs/*')
+          for i in 1 2 3; do
+            gh release view emulator-tests >/dev/null 2>&1 || gh release create emulator-tests --prerelease --target "$GITHUB_SHA" \
+              --title "LK8000 emulator test reports" --notes "Reports of the android-tests suite (branch android-tests): report-api-23.zip and report-api-35.zip, each with report.html, junit.xml, screenshots and logcat." || true
+            gh release upload emulator-tests "report-api-${{ matrix.api }}.zip" --clobber && break
+            sleep 10
+          done
 
       - name: Upload reports
         if: always()

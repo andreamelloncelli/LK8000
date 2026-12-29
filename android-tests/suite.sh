@@ -61,7 +61,7 @@ adb shell "
   chmod 755 /data/local/tmp/lk-ca; chmod 644 /data/local/tmp/lk-ca/*
   chcon -R u:object_r:system_file:s0 /data/local/tmp/lk-ca || true
 " && log "test CA mounted" || log "test CA mount FAILED"
-for z in $(adb shell 'pidof zygote zygote64 2>/dev/null' | tr -d '\r'); do
+for z in $(adb shell 'ps -A 2>/dev/null || ps' | tr -d '\r' | awk '$NF ~ /^zygote(64)?$/ {print $2}'); do
   if adb shell "nsenter --mount=/proc/$z/ns/mnt -- ls /system/etc/security/cacerts/$CA_NAME" >/dev/null 2>&1; then
     log "test CA visible to zygote $z"
   else
@@ -70,7 +70,12 @@ for z in $(adb shell 'pidof zygote zygote64 2>/dev/null' | tr -d '\r'); do
   fi
 done
 adb shell "ls /system/etc/security/cacerts/$CA_NAME" | tee "$OUT/ca-check.txt"
-adb unroot >/dev/null 2>&1
+adb unroot >/dev/null 2>&1 || { adb shell setprop service.adb.root 0; adb shell setprop ctl.restart adbd; }
+sleep 3
+adb wait-for-device
+if [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = "0" ]; then
+  adb shell setprop service.adb.root 0; adb shell setprop ctl.restart adbd; sleep 3; adb wait-for-device
+fi
 for i in $(seq 1 30); do
   adb wait-for-device
   [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" != "0" ] && break
@@ -93,6 +98,8 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell svc power stayon true
+# Android's one-time "Viewing full screen" hint would cover LK8000 (immersive mode) in every test
+adb shell settings put secure immersive_mode_confirmations confirmed
 cd "$HERE"
 $PY -m pytest tests -v -rA --timeout=1200 \
   --junitxml="$OUT/junit.xml" --html="$OUT/report.html" --self-contained-html "$@"

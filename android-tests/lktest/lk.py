@@ -123,7 +123,7 @@ def wait_map(dev, timeout=120):
         if menu_icon(image):
             return image
         time.sleep(2)
-    raise NotOnScreen("map screen (menu icon) not shown")
+    raise NotOnScreen(f"map screen (menu icon) not shown; bar={bottom_bar(image)}; read: {ocr.all_text(image)[:300]!r}")
 
 
 def enter_sim(dev):

@@ -12,7 +12,7 @@ OTHERS = {"org.lk8000.sync": "LK8000-sync", "org.lk8000.debug": "LK8000-debug"}
 
 
 def _uid(dev, package):
-    m = re.search(r"userId=(\d+)", dev.sh(f"dumpsys package {package}"))
+    m = re.search(r"(?:userId|appId)=(\d+)", dev.sh(f"dumpsys package {package}"))
     return int(m.group(1)) if m else None
 
 
@@ -58,6 +58,8 @@ def test_private_files_are_not_readable_by_other_users(app):
     dev.start()
     lk.wait_splash(dev)
     dev.run_as("echo fictitious > files/keep-04.txt")
+    if dev.sh("id -u").strip() == "0":
+        pytest.skip("adb shell runs as root on this image (adb unroot not effective): cannot act as another user")
     rc, out = dev.sh_rc(f"cat /data/data/{PACKAGE}/files/keep-04.txt")
     assert "fictitious" not in out, "the shell user (another uid) can read the app's private files"
     if dev.api >= 30:

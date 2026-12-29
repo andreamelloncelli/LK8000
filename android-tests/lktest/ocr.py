@@ -48,7 +48,7 @@ def _tesseract_tsv(image: Image.Image, psm: int):
         path = Path(tmp) / "in.png"
         image.save(path)
         out = subprocess.run(["tesseract", str(path), "-", "--psm", str(psm), "-l", "eng", "tsv"],
-                             capture_output=True, text=True, timeout=60).stdout
+                             capture_output=True, text=True, timeout=180).stdout
     words = []
     for line in out.splitlines()[1:]:
         cols = line.split("\t")
@@ -66,11 +66,28 @@ def _tesseract_line(image: Image.Image) -> str:
         path = Path(tmp) / "in.png"
         image.save(path)
         out = subprocess.run(["tesseract", str(path), "-", "--psm", "6", "-l", "eng"],
-                             capture_output=True, text=True, timeout=30).stdout
+                             capture_output=True, text=True, timeout=120).stdout
     return " ".join(out.split())
 
 
-def boxes(image: Image.Image, min_w=60, min_h=40, max_frac=0.6):
+SCALE = 2  # screenshots are read at half size: LK8000's text is large, and OCR is four times faster
+
+
+def _small(image: Image.Image) -> Image.Image:
+    return image.resize((image.width // SCALE, image.height // SCALE)) if SCALE > 1 else image
+
+
+def _up(item):
+    item.left, item.top, item.width, item.height = (v * SCALE for v in (item.left, item.top, item.width, item.height))
+    return item
+
+
+def boxes(image: Image.Image):
+    """Boxes of the full-size screenshot (read at reduced size), with screen coordinates."""
+    return [_up(b) for b in _boxes(_small(image))]
+
+
+def _boxes(image: Image.Image, min_w=30, min_h=20, max_frac=0.6):
     """Uniformly filled rectangles: LK8000 buttons and fields are flat colour areas with a caption inside.
 
     A pixel belongs to a box when it has the same colour as its right and lower neighbours; connected areas
@@ -101,7 +118,7 @@ def boxes(image: Image.Image, min_w=60, min_h=40, max_frac=0.6):
             found.append(Box(xs.start, ys.start, bw, bh, "", mean))
     # one tesseract per box, in parallel: a screen holds 5 to 30 boxes
     readable = [b for b in found if b.width * b.height < w * h * 0.25]
-    with ThreadPoolExecutor(max_workers=6) as pool:
+    with ThreadPoolExecutor(max_workers=3) as pool:
         texts = pool.map(lambda b: _tesseract_line(image.crop((b.left, b.top, b.left + b.width, b.top + b.height))), readable)
         for b, t in zip(readable, texts):
             b.text = t
@@ -109,8 +126,8 @@ def boxes(image: Image.Image, min_w=60, min_h=40, max_frac=0.6):
 
 
 def words(image: Image.Image):
-    """Words found by tesseract on the whole screenshot (sparse text mode)."""
-    return _tesseract_tsv(image, 11)
+    """Words found by tesseract on the whole screenshot (sparse text mode), with screen coordinates."""
+    return [_up(w) for w in _tesseract_tsv(_small(image), 11)]
 
 
 def _norm(text: str) -> str:
