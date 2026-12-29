@@ -143,53 +143,58 @@ def _norm(text: str) -> str:
     return re.sub(r"[^a-z0-9]", "", text.lower())
 
 
-def find(image: Image.Image, caption: str, exact=False):
-    """The text caption on the screen (letters and digits only, case ignored, one or two misread letters
-    tolerated for long captions); None if absent.
-
-    First the words of the whole screen (one OCR pass), joined along a line or down a two-line button;
-    then, if not found, the text inside each flat box (buttons on grey, which page analysis can miss)."""
-    want = _norm(caption)
-
-    def ok(text):
-        got = _norm(text)
-        if got == want:
-            return True
-        if exact or not want or not got:
-            return False
-        if want in got and len(got) <= len(want) + 6:
-            return True
-        # OCR slips one or two letters ("fliqhte"); long captions only, so "Back" never matches "Rack"
-        ratio = difflib.SequenceMatcher(None, got, want).ratio()
-        return (len(want) >= 8 and ratio >= 0.8) or (len(want) >= 6 and ratio >= 0.85)
-
-    ws = words(image)
+def _word_candidates(ws):
+    """Single words, runs along a line, and two-line button captions ("LK8000" over "Setup")."""
     for i, word in enumerate(ws):
-        if ok(word.text):
-            return word
-        # along the line
+        yield word
         text, last = word.text, word
         for nxt in ws[i + 1:i + 6]:
             if abs(nxt.top - word.top) > word.height // 2 or nxt.left < last.left:
                 break
             text += " " + nxt.text
             last = nxt
-            if ok(text):
-                return Word(text, word.left, word.top, last.left + last.width - word.left,
-                            max(word.height, last.height), word.conf)
-        # down: the second line of a button caption ("LK8000" over "Setup")
+            yield Word(text, word.left, word.top, last.left + last.width - word.left, max(word.height, last.height), word.conf)
         for below in ws:
             if below is word or not (0 < below.top - word.top < 2.2 * word.height):
                 continue
             if below.left > word.left + word.width or below.left + below.width < word.left:
                 continue
-            if ok(word.text + " " + below.text):
-                left, right = min(word.left, below.left), max(word.left + word.width, below.left + below.width)
-                return Word(word.text + " " + below.text, left, word.top, right - left,
-                            below.top + below.height - word.top, word.conf)
-    for b in sorted(boxes(image), key=lambda b: b.width * b.height):
-        if ok(b.text):
+            left, right = min(word.left, below.left), max(word.left + word.width, below.left + below.width)
+            yield Word(word.text + " " + below.text, left, word.top, right - left, below.top + below.height - word.top, word.conf)
+
+
+def find(image: Image.Image, caption: str, exact=False):
+    """The text caption on the screen (letters and digits only, case ignored); None if absent.
+
+    Exact matches first (screen words, then the text inside flat boxes such as grey buttons, which page
+    analysis can miss), so "Connect" never picks "Not connected"; then, unless exact, near matches that
+    tolerate one or two misread letters in long captions ("Send fliqhte")."""
+    want = _norm(caption)
+    if not want:
+        return None
+
+    def near(text):
+        got = _norm(text)
+        if not got:
+            return False
+        if got.startswith(want) and len(got) <= len(want) + 4:
+            return True
+        ratio = difflib.SequenceMatcher(None, got, want).ratio()
+        return (len(want) >= 8 and ratio >= 0.8) or (len(want) >= 6 and ratio >= 0.85)
+
+    words_ = list(_word_candidates(words(image)))
+    for c in words_:
+        if _norm(c.text) == want:
+            return c
+    boxes_ = sorted(boxes(image), key=lambda b: b.width * b.height)
+    for b in boxes_:
+        if _norm(b.text) == want:
             return b
+    if exact:
+        return None
+    for c in words_ + boxes_:
+        if near(c.text):
+            return c
     return None
 
 

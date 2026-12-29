@@ -174,8 +174,26 @@ def open_menu(dev):
     raise NotOnScreen("menu did not open")
 
 
+def _again_from_the_map(steps, dev, tries=3):
+    """LK8000's menu closes 8 s after the last touch: when a slow screen reading lets it close half way, the
+    whole path is taken again from the map."""
+    for attempt in range(tries):
+        try:
+            return steps(dev)
+        except NotOnScreen:
+            if attempt == tries - 1:
+                raise
+            if menu_icon(dev.screenshot("back on map?")) is None:
+                close_dialogs(dev)
+            wait_map(dev, timeout=60)
+
+
 def open_config2(dev):
     """Menu > Config > page 2/3 (LK8000 Setup, Edit mode, ...)."""
+    return _again_from_the_map(_open_config2, dev)
+
+
+def _open_config2(dev):
     open_menu(dev)
     tap_text(dev, "Config", until="Config 1/3")
     tap_text(dev, "Config 1/3", until="LK8000 Setup")
@@ -183,7 +201,11 @@ def open_config2(dev):
 
 def open_soar_panel(dev):
     """Menu > Config 2/3 > LK8000 Setup > Pilot Setup > Tracking Profile > Soar Studio panel."""
-    open_config2(dev)
+    return _again_from_the_map(_open_soar_panel, dev)
+
+
+def _open_soar_panel(dev):
+    _open_config2(dev)
     tap_text(dev, "LK8000 Setup", until="Pilot Setup")
     tap_text(dev, "Pilot Setup", until="Tracking Profile")
     image = dev.screenshot("pilot setup")
@@ -210,7 +232,7 @@ def open_soar_panel(dev):
 def close_dialogs(dev, limit=6):
     """Presses Close until no dialog with a Close button is left."""
     for _ in range(limit):
-        hit = ocr.find(dev.screenshot("close"), "Close")
+        hit = ocr.find(dev.screenshot("close"), "Close", exact=True)
         if hit is None:
             return
         _tap(dev, hit.center)
