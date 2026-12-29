@@ -15,18 +15,25 @@ class NotOnScreen(AssertionError):
     pass
 
 
-_last_seen = {}   # caption -> (time, match): what the previous check just read, so the next tap needs no new OCR
+_last_seen = {}   # caption -> (screenshot time, match): what the previous check read, so the next tap needs no new OCR
+_last_tap = [0.0]
+
+
+def _tap(dev, point):
+    dev.tap(*point)
+    _last_tap[0] = time.time()
 
 
 def wait_for(dev, caption, timeout=60, label=None, gone=False):
     """Waits until caption is (or, with gone=True, is no longer) readable on the screen; returns the match."""
     end = time.time() + timeout
     while True:
+        shot_at = time.time()
         image = dev.screenshot(label or ("wait " + caption))
         hit = ocr.find(image, caption)
         if (hit is None) == gone:
             if hit is not None:
-                _last_seen[caption] = (time.time(), hit)
+                _last_seen[caption] = (shot_at, hit)
             return hit if not gone else True
         if time.time() > end:
             raise NotOnScreen(f"{'still' if gone else 'not'} on screen after {timeout}s: {caption!r}; "
@@ -53,17 +60,19 @@ def tap_text(dev, caption, until=None, timeout=30, tries=3, until_gone=False):
     has not appeared, because a tap that lands while a dialog is opening can be lost."""
     for attempt in range(tries):
         seen = _last_seen.pop(caption, None)
-        # LK8000 menus close after 8 s without a touch (MENUTIMEOUTMAX): reuse a fresh reading
-        hit = seen[1] if seen and time.time() - seen[0] < 4 and attempt == 0 else wait_for(dev, caption, timeout=timeout)
-        dev.tap(*hit.center)
+        # LK8000 menus close 8 s after the last touch (MENUTIMEOUTMAX): a reading taken since the last tap
+        # is still true, so it is used at once instead of reading the screen again
+        fresh = seen and seen[0] > _last_tap[0] and time.time() - seen[0] < 7
+        hit = seen[1] if fresh and attempt == 0 else wait_for(dev, caption, timeout=timeout)
+        _tap(dev, hit.center)
         if until is None:
             time.sleep(1.5)
             return
         try:
             if until_gone:
-                wait_for(dev, until, timeout=10, gone=True)
+                wait_for(dev, until, timeout=5, gone=True)
             else:
-                wait_for(dev, until, timeout=10)
+                wait_for(dev, until, timeout=5)
             return
         except NotOnScreen:
             if attempt == tries - 1:
@@ -92,28 +101,26 @@ def bottom_bar(image):
 
 
 def menu_icon(image):
-    """Centre of LK8000's round menu icon: the largest blob in the right end of the bottom bar, lower half
-    (the battery symbol sits in the upper half). None when there is no bar or no blob."""
-    bar = bottom_bar(image)
-    if bar is None:
-        return None
-    top, bottom, colour = bar
+    """Centre of LK8000's round menu icon ("M" in a light disc, bottom right of the map screen), found by its
+    shape: a light, round blob of icon size in the bottom-right corner. Its colour changes with the mode
+    (cyan, beige) and the bar may be transparent over the terrain, so neither colour nor bar is relied on."""
     a = np.asarray(image).astype(np.int16)
-    w = a.shape[1]
-    y0 = top + (bottom - top) // 2
-    x0 = int(w * 0.84)
-    region = a[y0:bottom, x0:]
-    mask = np.abs(region - np.array(colour)).sum(axis=2) > 90
-    labels, n = ndimage.label(mask)
-    if n == 0:
-        return None
-    sizes = ndimage.sum(mask, labels, range(1, n + 1))
-    i = int(np.argmax(sizes))
-    ys, xs = ndimage.find_objects(labels)[i]
-    bw, bh = xs.stop - xs.start, ys.stop - ys.start
-    if sizes[i] < 300 or not (0.6 < bw / max(bh, 1) < 1.6):
-        return None
-    return (x0 + (xs.start + xs.stop) // 2, y0 + (ys.start + ys.stop) // 2)
+    h, w = a.shape[0], a.shape[1]
+    y0, x0 = int(h * 0.85), int(w * 0.82)
+    r = a[y0:, x0:]
+    mask = (0.3 * r[:, :, 0] + 0.59 * r[:, :, 1] + 0.11 * r[:, :, 2]) > 150
+    labels, _ = ndimage.label(mask)
+    best = None
+    for i, (ys, xs) in enumerate(ndimage.find_objects(labels), start=1):
+        bh, bw = ys.stop - ys.start, xs.stop - xs.start
+        if not (0.035 * w <= bw <= 0.13 * w and 0.035 * w <= bh <= 0.13 * w and 0.7 < bw / bh < 1.4):
+            continue
+        part = labels[ys, xs] == i
+        if not 0.3 < part.mean() < 0.97:
+            continue
+        if best is None or part.sum() > best[0]:
+            best = (part.sum(), (x0 + (xs.start + xs.stop) // 2, y0 + (ys.start + ys.stop) // 2))
+    return best[1] if best else None
 
 
 def wait_map(dev, timeout=120):
@@ -127,7 +134,7 @@ def wait_map(dev, timeout=120):
         if ocr.find(image, "Welcome to LK8000"):
             close = ocr.find(image, "Close", exact=True)
             if close:
-                dev.tap(*close.center)
+                _tap(dev, close.center)
         time.sleep(2)
     raise NotOnScreen(f"map screen (menu icon) not shown; bar={bottom_bar(image)}; read: {ocr.all_text(image)[:300]!r}")
 
@@ -150,7 +157,7 @@ def open_menu(dev):
         icon = menu_icon(dev.screenshot("before menu"))
         if icon is None:
             raise NotOnScreen("menu icon not found")
-        dev.tap(*icon)
+        _tap(dev, icon)
         try:
             wait_for(dev, "Config", timeout=10)
             return
@@ -174,14 +181,14 @@ def open_soar_panel(dev):
     image = dev.screenshot("pilot setup")
     row = ocr.find(image, "Soar Studio:")
     if row is not None:
-        dev.tap(*row.center)
+        _tap(dev, row.center)
         wait_for(dev, "Server", timeout=15)
         return
     add = ocr.buttons_right_of(image, "Tracking Profile")
     if not add:
         raise NotOnScreen("add button beside 'Tracking Profile' not found")
     for _ in range(3):
-        dev.tap(*add[0].center)
+        _tap(dev, add[0].center)
         try:
             wait_for(dev, "Tracking type", timeout=10)
             break
@@ -198,7 +205,7 @@ def close_dialogs(dev, limit=6):
         hit = ocr.find(dev.screenshot("close"), "Close")
         if hit is None:
             return
-        dev.tap(*hit.center)
+        _tap(dev, hit.center)
         time.sleep(2)
 
 

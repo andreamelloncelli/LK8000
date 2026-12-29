@@ -31,11 +31,12 @@ def test_background_and_return_keeps_the_same_process(on_map):
 
 
 def test_rotation_is_handled_in_place(on_map):
+    """LK8000 asks for SCREEN_ORIENTATION_SENSOR by default: the phone is turned through the emulator's
+    accelerometer (gravity along x = landscape)."""
     dev = on_map
     pid = dev.pid()
-    dev.sh("settings put system accelerometer_rotation 0")
     try:
-        dev.sh("settings put system user_rotation 1")
+        dev.adb("emu", "sensor", "set", "acceleration", "9.77622:0:0.813417", check=False)
         end = time.time() + 30
         image = dev.screenshot("landscape")
         while time.time() < end and image.width < image.height:
@@ -45,7 +46,7 @@ def test_rotation_is_handled_in_place(on_map):
         lk.wait_map(dev, timeout=60)
         assert dev.pid() == pid, "activity was restarted by the rotation"
     finally:
-        dev.sh("settings put system user_rotation 0")
+        dev.adb("emu", "sensor", "set", "acceleration", "0:9.77622:0.813417", check=False)
     lk.wait_map(dev, timeout=60)
     assert not fatal_lines(dev.logcat())
 
@@ -60,15 +61,18 @@ def test_back_does_not_close_the_app(on_map):
 
 
 def test_process_death_in_background_then_clean_start(on_map):
+    """Android ends background processes under memory pressure; LK8000's foreground service protects it from
+    `am kill`, so the end is simulated with a kill from inside the app's own user (run-as)."""
     dev = on_map
     dev.run_as("echo fictitious > files/keep-02.txt")
     dev.key("KEYCODE_HOME")
-    time.sleep(2)
-    dev.sh(f"am kill {PACKAGE}")
+    pid = dev.pid()
+    dev.run_as(f"kill -9 {pid}")
     end = time.time() + 20
-    while time.time() < end and dev.pid() is not None:
+    while time.time() < end and dev.pid() == pid:
         time.sleep(1)
-    assert dev.pid() is None, "background process was not killed"
+    # the sticky foreground service may bring a new process up by itself: either way the old one is gone
+    assert dev.pid() != pid, "the process survived kill -9"
     dev.start()
     lk.enter_sim(dev)
     assert "fictitious" in dev.run_as("cat files/keep-02.txt")

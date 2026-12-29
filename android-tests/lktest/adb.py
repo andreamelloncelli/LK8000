@@ -86,8 +86,10 @@ class Device:
         return None
 
     def focused_package(self):
-        out = self.sh("dumpsys window windows")
-        m = re.search(r"mCurrentFocus=Window\{\S+ \S+ ([^/\s}]+)", out) or re.search(r"mFocusedApp=.*? ([a-z0-9_.]+)/", out)
+        """Package of the window that has the focus ("" when none can be read)."""
+        out = self.sh("dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'")
+        m = re.search(r"mCurrentFocus=Window\{\S+ (?:u\d+ )?([a-zA-Z0-9_.]+)/", out) or \
+            re.search(r"mFocusedApp=.*?([a-zA-Z0-9_.]+)/", out)
         return m.group(1) if m else ""
 
     def run_as(self, command, package=PACKAGE):

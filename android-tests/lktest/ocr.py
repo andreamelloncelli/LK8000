@@ -2,6 +2,7 @@
 # LK8000 draws its window itself (OpenGL), so there is no view tree: the visible text is the only stable selector.
 
 import difflib
+import os
 import re
 import subprocess
 import tempfile
@@ -12,6 +13,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from scipy import ndimage
+
+
+# one thread per tesseract: several run in parallel, and OpenMP inside each only oversubscribes the CPU
+os.environ.setdefault("OMP_THREAD_LIMIT", "1")
 
 
 @dataclass
@@ -139,9 +144,11 @@ def _norm(text: str) -> str:
 
 
 def find(image: Image.Image, caption: str, exact=False):
-    """The box or line whose text matches caption (letters and digits only, case ignored); None if absent.
+    """The text caption on the screen (letters and digits only, case ignored, one or two misread letters
+    tolerated for long captions); None if absent.
 
-    Boxes first (buttons), then single words and runs of neighbouring words on one line."""
+    First the words of the whole screen (one OCR pass), joined along a line or down a two-line button;
+    then, if not found, the text inside each flat box (buttons on grey, which page analysis can miss)."""
     want = _norm(caption)
 
     def ok(text):
@@ -156,14 +163,11 @@ def find(image: Image.Image, caption: str, exact=False):
         ratio = difflib.SequenceMatcher(None, got, want).ratio()
         return (len(want) >= 8 and ratio >= 0.8) or (len(want) >= 6 and ratio >= 0.85)
 
-    for b in sorted(boxes(image), key=lambda b: b.width * b.height):
-        if ok(b.text):
-            return b
     ws = words(image)
     for i, word in enumerate(ws):
         if ok(word.text):
             return word
-        # join with the following words on the same line
+        # along the line
         text, last = word.text, word
         for nxt in ws[i + 1:i + 6]:
             if abs(nxt.top - word.top) > word.height // 2 or nxt.left < last.left:
@@ -173,6 +177,19 @@ def find(image: Image.Image, caption: str, exact=False):
             if ok(text):
                 return Word(text, word.left, word.top, last.left + last.width - word.left,
                             max(word.height, last.height), word.conf)
+        # down: the second line of a button caption ("LK8000" over "Setup")
+        for below in ws:
+            if below is word or not (0 < below.top - word.top < 2.2 * word.height):
+                continue
+            if below.left > word.left + word.width or below.left + below.width < word.left:
+                continue
+            if ok(word.text + " " + below.text):
+                left, right = min(word.left, below.left), max(word.left + word.width, below.left + below.width)
+                return Word(word.text + " " + below.text, left, word.top, right - left,
+                            below.top + below.height - word.top, word.conf)
+    for b in sorted(boxes(image), key=lambda b: b.width * b.height):
+        if ok(b.text):
+            return b
     return None
 
 
