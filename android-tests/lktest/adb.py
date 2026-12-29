@@ -113,6 +113,12 @@ class Device:
     def key(self, name):
         self.sh(f"input keyevent {name}")
 
+    # ---- emulator console ------------------------------------------------------------------------------
+    def geo_fix(self, lon, lat, alt_m, knots, satellites=9):
+        """A GPS fix through the emulator console: what the phone's own GPS provider would report."""
+        self.adb("emu", "geo", "fix", f"{lon:.6f}", f"{lat:.6f}", f"{alt_m:.0f}", str(satellites), f"{knots:.1f}",
+                 timeout=20, check=False)
+
     # ---- logs ---------------------------------------------------------------------------------------
     def logcat_clear(self):
         self.adb("logcat", "-c", check=False)

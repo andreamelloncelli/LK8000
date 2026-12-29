@@ -7,6 +7,10 @@ on:
     branches: [android-tests]
   workflow_dispatch:
 
+concurrency:
+  group: android-emulator-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: write   # the reports go to the emulator-tests pre-release
 

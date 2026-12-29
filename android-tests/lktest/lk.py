@@ -117,11 +117,17 @@ def menu_icon(image):
 
 
 def wait_map(dev, timeout=120):
+    """Waits for the map screen. The first start after an install shows "Info 1/26: Welcome to LK8000"
+    once: it is closed on the way, nothing else is."""
     end = time.time() + timeout
     while time.time() < end:
         image = dev.screenshot("map")
         if menu_icon(image):
             return image
+        if ocr.find(image, "Welcome to LK8000"):
+            close = ocr.find(image, "Close", exact=True)
+            if close:
+                dev.tap(*close.center)
         time.sleep(2)
     raise NotOnScreen(f"map screen (menu icon) not shown; bar={bottom_bar(image)}; read: {ocr.all_text(image)[:300]!r}")
 

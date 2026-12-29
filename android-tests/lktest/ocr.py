@@ -74,7 +74,8 @@ SCALE = 2  # screenshots are read at half size: LK8000's text is large, and OCR 
 
 
 def _small(image: Image.Image) -> Image.Image:
-    return image.resize((image.width // SCALE, image.height // SCALE)) if SCALE > 1 else image
+    # nearest neighbour keeps flat colours exact, so boxes are found as at full size
+    return image.resize((image.width // SCALE, image.height // SCALE), Image.NEAREST) if SCALE > 1 else image
 
 
 def _up(item):
@@ -84,10 +85,10 @@ def _up(item):
 
 def boxes(image: Image.Image):
     """Boxes of the full-size screenshot (read at reduced size), with screen coordinates."""
-    return [_up(b) for b in _boxes(_small(image))]
+    return [_up(b) for b in _boxes(_small(image), image)]
 
 
-def _boxes(image: Image.Image, min_w=30, min_h=20, max_frac=0.6):
+def _boxes(image: Image.Image, full: Image.Image, min_w=30, min_h=20, max_frac=0.6):
     """Uniformly filled rectangles: LK8000 buttons and fields are flat colour areas with a caption inside.
 
     A pixel belongs to a box when it has the same colour as its right and lower neighbours; connected areas
@@ -112,14 +113,17 @@ def _boxes(image: Image.Image, min_w=30, min_h=20, max_frac=0.6):
             if bw < min_w or bh < min_h or bw > w * max_frac and bh > h * max_frac:
                 continue
             fill = (labels[sl] == i).mean()
-            if fill < 0.35:
+            if fill < 0.3:
                 continue
             mean = tuple(int(v) for v in rgb[ys.start + bh // 2, xs.start + 2])
             found.append(Box(xs.start, ys.start, bw, bh, "", mean))
     # one tesseract per box, in parallel: a screen holds 5 to 30 boxes
     readable = [b for b in found if b.width * b.height < w * h * 0.25]
     with ThreadPoolExecutor(max_workers=3) as pool:
-        texts = pool.map(lambda b: _tesseract_line(image.crop((b.left, b.top, b.left + b.width, b.top + b.height))), readable)
+        # found on the small image, read on the full one: sharper letters
+        k = full.width // image.width
+        texts = pool.map(lambda b: _tesseract_line(full.crop((b.left * k, b.top * k, (b.left + b.width) * k,
+                                                              (b.top + b.height) * k))), readable)
         for b, t in zip(readable, texts):
             b.text = t
     return found
