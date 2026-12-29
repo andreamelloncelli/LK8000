@@ -83,6 +83,7 @@ for i in $(seq 1 60); do
   adb shell pm path android 2>/dev/null | grep -q package: && break
   sleep 2
 done
+adb shell df /data | tail -1 | sed 's/^/[suite] data partition: /'
 log "adb runs as uid $(adb shell id -u | tr -d '\r')"
 
 # 4. fake Soar Studio

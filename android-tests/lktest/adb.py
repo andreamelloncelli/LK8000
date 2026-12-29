@@ -67,12 +67,19 @@ class Device:
     def install(self, apk, grant=False, replace=False, tries=4):
         """adb install; returns its output with errors. Retried: the emulator's package manager sometimes
         refuses a large APK right after boot (a fault of the environment, not of the APK)."""
-        args = ["install"] + (["-r"] if replace else []) + (["-g"] if grant else []) + [str(apk)]
-        cmd = ["adb"] + (["-s", self.serial] if self.serial else []) + args
+        flags = (["-r"] if replace else []) + (["-g"] if grant else [])
+        cmd = ["adb"] + (["-s", self.serial] if self.serial else []) + ["install"] + flags + [str(apk)]
         out = ""
         for attempt in range(tries):
-            r = subprocess.run(cmd, capture_output=True, timeout=600)
-            out = (r.stdout + r.stderr).decode(errors="replace")
+            if self.api < 24:
+                # the API 23 image has a small data partition: the APK waits on shared storage instead of a
+                # second copy in /data/local/tmp
+                self.adb("push", str(apk), "/sdcard/lk-install.apk", timeout=600, check=False)
+                out = self.sh(f"pm install {' '.join(flags)} /sdcard/lk-install.apk", timeout=600)
+                self.sh("rm -f /sdcard/lk-install.apk")
+            if "Success" not in out:
+                r = subprocess.run(cmd, capture_output=True, timeout=600)
+                out = (r.stdout + r.stderr).decode(errors="replace")
             if "Success" in out:
                 return out
             self.wait_package_manager()
@@ -155,7 +162,9 @@ class Device:
         gga = sentence(f"GPGGA,{hms},{dm(lat, 2)},N,{dm(lon, 3)},E,1,09,0.9,{alt_m:.1f},M,0.0,M,,")
         rmc = sentence(f"GPRMC,{hms},A,{dm(lat, 2)},N,{dm(lon, 3)},E,{knots:.1f},{course:.1f},"
                        f"{time.strftime('%d%m%y', now)},,,A")
-        out = ""
+        # "geo fix" carries the speed as its fifth value (knots); the NMEA sentences add course and height
+        out = self.adb("emu", "geo", "fix", f"{lon:.6f}", f"{lat:.6f}", f"{alt_m:.0f}", "9", f"{knots:.1f}",
+                       timeout=20, check=False)
         for nmea in (gga, rmc):
             out += self.adb("emu", "geo", "nmea", nmea, timeout=20, check=False)
         return out
