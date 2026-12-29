@@ -70,16 +70,18 @@ for z in $(adb shell 'ps -A 2>/dev/null || ps' | tr -d '\r' | awk '$NF ~ /^zygot
   fi
 done
 adb shell "ls /system/etc/security/cacerts/$CA_NAME" | tee "$OUT/ca-check.txt"
-adb unroot >/dev/null 2>&1 || { adb shell setprop service.adb.root 0; adb shell setprop ctl.restart adbd; }
-sleep 3
-adb wait-for-device
-if [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" = "0" ]; then
-  adb shell setprop service.adb.root 0; adb shell setprop ctl.restart adbd; sleep 3; adb wait-for-device
-fi
-for i in $(seq 1 30); do
-  adb wait-for-device
-  [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" != "0" ] && break
-  sleep 1
+if [ "$API" -ge 24 ]; then
+  adb unroot >/dev/null 2>&1
+  for i in $(seq 1 30); do
+    adb wait-for-device
+    [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" != "0" ] && break
+    sleep 1
+  done
+fi  # API 23 emulator images run adbd as root by default: left as it is
+# the package manager must answer before anything is installed
+for i in $(seq 1 60); do
+  adb shell pm path android 2>/dev/null | grep -q package: && break
+  sleep 2
 done
 log "adb runs as uid $(adb shell id -u | tr -d '\r')"
 

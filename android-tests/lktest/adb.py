@@ -64,9 +64,19 @@ class Device:
         if self.installed(package):
             self.adb("uninstall", package, check=False, timeout=180)
 
-    def install(self, apk, grant=False, replace=False):
+    def install(self, apk, grant=False, replace=False, tries=3):
+        """adb install; returns its output with errors. Retried: the emulator's package manager sometimes
+        refuses a large APK right after boot (a fault of the environment, not of the APK)."""
         args = ["install"] + (["-r"] if replace else []) + (["-g"] if grant else []) + [str(apk)]
-        out = self.adb(*args, timeout=600, check=False)
+        cmd = ["adb"] + (["-s", self.serial] if self.serial else []) + args
+        out = ""
+        for attempt in range(tries):
+            r = subprocess.run(cmd, capture_output=True, timeout=600)
+            out = (r.stdout + r.stderr).decode(errors="replace")
+            if "Success" in out:
+                return out
+            self.adb("wait-for-device", timeout=120, check=False)
+            time.sleep(10)
         return out
 
     def start(self, package=PACKAGE):

@@ -32,7 +32,7 @@ def test_pairing_with_code_qr_and_open_link(app, tmp_path):
     dev = app
     flows.start_to_map(dev)
     lk.open_soar_panel(dev)
-    lk.tap_text(dev, "Connect", until="Code")
+    lk.tap_text(dev, "Connect", until="Confirm this code")
     grant = fake.wait_pending_grant()
     expected_link = f"{fake.ORIGIN}/#/device?code={grant['user_code']}"
     image = dev.screenshot("code and qr")

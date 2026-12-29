@@ -86,18 +86,25 @@ def wait_splash(dev, timeout=240):
 
 
 def bottom_bar(image):
-    """(top, bottom, colour) of the map's bottom bar: the flat band at the bottom of the screen, found by
-    walking up the left edge while the colour stays the same. None when there is no such band."""
-    a = np.asarray(image).astype(np.int16)
-    h, w = a.shape[0], a.shape[1]
-    x = 3
-    colour = a[h - 3, x]
-    y = h - 3
-    while y > 0 and np.all(np.abs(a[y - 1, x] - colour) <= 8):
-        y -= 1
-    if not (h * 0.05 < h - y < h * 0.35):
+    """(top, bottom, colour) of the map's bottom bar: the flat band at the height of the menu icon, followed
+    up and down the left edge while the colour stays the same (below it Android may draw its navigation
+    bar). None when there is no such band (transparent bar over the terrain, or no map)."""
+    icon = menu_icon(image)
+    if icon is None:
         return None
-    return y, h, tuple(int(v) for v in colour)
+    a = np.asarray(image).astype(np.int16)
+    h = a.shape[0]
+    x, y = 3, icon[1]
+    colour = a[y, x]
+    top = y
+    while top > 0 and np.all(np.abs(a[top - 1, x] - colour) <= 8):
+        top -= 1
+    bottom = y
+    while bottom < h - 1 and np.all(np.abs(a[bottom + 1, x] - colour) <= 8):
+        bottom += 1
+    if not (h * 0.05 < bottom - top < h * 0.35):
+        return None
+    return top, bottom + 1, tuple(int(v) for v in colour)
 
 
 def menu_icon(image):
@@ -106,14 +113,15 @@ def menu_icon(image):
     (cyan, beige) and the bar may be transparent over the terrain, so neither colour nor bar is relied on."""
     a = np.asarray(image).astype(np.int16)
     h, w = a.shape[0], a.shape[1]
-    y0, x0 = int(h * 0.85), int(w * 0.82)
+    y0, x0 = int(h * 0.80), int(w * 0.82)
     r = a[y0:, x0:]
     mask = (0.3 * r[:, :, 0] + 0.59 * r[:, :, 1] + 0.11 * r[:, :, 2]) > 150
     labels, _ = ndimage.label(mask)
     best = None
     for i, (ys, xs) in enumerate(ndimage.find_objects(labels), start=1):
         bh, bw = ys.stop - ys.start, xs.stop - xs.start
-        if not (0.035 * w <= bw <= 0.13 * w and 0.035 * w <= bh <= 0.13 * w and 0.7 < bw / bh < 1.4):
+        side = min(w, h)  # portrait or landscape: the icon's size follows the short side
+        if not (0.035 * side <= bw <= 0.13 * side and 0.035 * side <= bh <= 0.13 * side and 0.7 < bw / bh < 1.4):
             continue
         part = labels[ys, xs] == i
         if not 0.3 < part.mean() < 0.97:
