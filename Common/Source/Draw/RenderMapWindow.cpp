@@ -66,6 +66,7 @@ void MapWindow::RenderMapWindow(LKSurface& Surface, const RECT& rc)
 	}
   }
 
+  UiEdit::FrameScope edit_zones; // edit mode: zones of this frame, published at its end (UiEdit/README.md)
   MapWindow::UpdateTimeStats();
 
   SetAutoOrientation(); // false for no reset Old values
@@ -84,7 +85,6 @@ void MapWindow::RenderMapWindow(LKSurface& Surface, const RECT& rc)
 	FastZoom=true;
   }
 
-  UiEdit::BeginFrame(); // edit mode: publish the zones of the last frame (UiEdit/README.md)
   RenderMapWindowBg(Surface, rc);
 
   // No reason to check for bigzoom here, because we are not drawing the map

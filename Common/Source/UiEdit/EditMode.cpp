@@ -49,9 +49,7 @@ bool IsActive() {
   return edit_mode_on;
 }
 
-void BeginFrame() {
-  Registry().BeginFrame();
-}
+
 
 bool OnService(const TCHAR* misc) {
   if (!misc || _tcscmp(misc, _T("UIEDIT")) != 0) {
@@ -82,6 +80,10 @@ bool OnLongPress(const POINT& pos, int interval_ms) {
   }
   if (target.dialog == Dialog::None) {
     return false;
+  }
+  if (target.dialog != Dialog::FixedStripeHint && SettingsLocked(LockSettingsInFlight, CALCULATED_INFO.Flying)) {
+    DoStatusMessage(TEXT("Settings locked in flight"));  // same text as SystemConfiguration
+    return true;
   }
   PlayResource(TEXT("IDR_WAV_CLICK"));  // the press acts on release: confirm it
   if (target.dialog == Dialog::FixedStripeHint) {

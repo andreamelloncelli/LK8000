@@ -34,13 +34,9 @@ bool Open(const Target& target) {
   }
   if (target.dialog == Dialog::Configuration) {
     pending = target;
-    SystemConfiguration(kSystemConfiguration);  // checks the in-flight lock itself
+    SystemConfiguration(kSystemConfiguration);
   } else {
-    if (LockSettingsInFlight && CALCULATED_INFO.Flying) {
-      DoStatusMessage(TEXT("Settings locked in flight"));  // as SystemConfiguration
-      return false;
-    }
-    pending = target;
+    pending = target;  // the in-flight lock is checked in OnLongPress
     if (target.dialog == Dialog::Overlays) {
       dlgOverlaysShowModal();
     } else {

@@ -33,7 +33,7 @@ was opened before.
 | TRM/CRU/FIN box 9-10 | same page as boxes 1-8 | no field (these boxes have no setting) |
 | Bottom-bar box of a fixed stripe (NAV, ALT, STA, TSK, ATN, SYS) | nothing: a short message, "Fixed values: hold the stripe name to set the bar" | - |
 | Stripe name and map scale, above the bar on the right ("NAV1", "TERRAIN? CRU7", the scale) | Bottom bar dialog | prpConfBB{current stripe}, focus only (on/off) |
-| A value over the map (overlay) | Map overlays dialog | its field (prpRightTop, prpRightMid, prpRightBottom, prpLeftTop, prpLeftMid, prpLeftBottom, prpLeftDown: value list open; prpTopLeft, prpTopMid, prpTopRight are on/off switches: focus only, and prpTopMid is hidden in that dialog, so nothing is focused) |
+| A value over the map (overlay) | Map overlays dialog | its field: prpRightTop, prpRightMid, prpRightBottom, prpLeftTop, prpLeftMid, prpLeftBottom, prpLeftDown with the value list open; prpTopLeft, prpTopMid, prpTopRight are OFF/ON enums whose click opens the help, so they get the focus only (prpTopMid is hidden in that dialog, so nothing is focused) |
 
 Overlay mapping, by the section of DrawLook8000 that draws the text:
 target name and start gate text = TopLeft; target distance = TopRight;
@@ -59,14 +59,19 @@ Everything lives in Common/Source/UiEdit/, one job per file:
 
 ## Zone registry (Zones.cpp)
 
-- Two sets of rectangles: "building" (filled by the frame being drawn) and
-  "published" (the last complete frame), behind one mutex.
-- BeginFrame(), called once per frame just before the map is drawn, moves
-  building to published and clears building. So a touch always sees a whole
-  frame, and a page that draws no overlays (nearest pages) publishes none.
-- The current zone is thread_local: only the draw thread, inside the marked
-  sections, records anything. Every other LKWriteText call costs one test.
-- RecordText(x, y, cx, cy) extends the current zone's rectangle.
+- Two sets of rectangles: "building" (filled by the frame being drawn, only
+  by the drawing thread) and "published" (the last complete frame). The
+  mutex guards only the publishing copy and Hit.
+- One FrameScope in RenderMapWindow, after the fast-zoom early return:
+  its constructor clears building, its destructor publishes it, so every
+  return path publishes exactly what that frame drew, and a touch after a
+  stripe change, a rotation or a closed dialog sees the new frame as soon as
+  it is drawn. A page that draws no overlays (nearest pages) publishes none.
+- The current zone is thread_local: only the drawing thread, inside the
+  marked sections, records anything; with edit mode off nothing is recorded.
+- RecordText(x, y, cx, cy, clip) extends the current zone's rectangle with
+  the visible part of the text: a text drawn with a ClipRect (the target name
+  at the top left) is cut to it, so it does not spill over TopMid/TopRight.
 - Hit(point) returns the zone whose rectangle, grown by NIBLSCALE(4) for a
   finger, contains the point; the stripe-name zone wins over overlays, then
   the smallest rectangle.
@@ -88,17 +93,19 @@ current; behaviour without edit mode is unchanged.
    (unchanged; now also for frmSetOverlays).
 7. InputEvents.cpp, eventService: "UIEDIT" toggles (TAKEOFF no longer used).
 8. DEFAULT_MENU.TXT, Config 2 button 10 (unchanged).
-9. New, Draw/RenderMapWindow.cpp, RenderMapWindow: before
-   `RenderMapWindowBg(Surface, rc)`: `UiEdit::BeginFrame();`
+9. New, Draw/RenderMapWindow.cpp, RenderMapWindow: after the fast-zoom
+   early return, `UiEdit::FrameScope edit_zones;`
 10. New, Draw/LKWriteText.cpp, LKWriteText: after the alignment switch,
-    `UiEdit::RecordText(x, y, tsize.cx, tsize.cy);`
+    `UiEdit::RecordText(x, y, tsize.cx, tsize.cy, ClipRect);`
 11. New, Draw/DrawMapScale.cpp, DrawMapScale: before the two scale/stripe
     texts, `UiEdit::ZoneScope stripe_zone(UiEdit::Zone::StripeName);`
 12. New, Draw/LKDrawLook8000.cpp, DrawLook8000: first line
     `UiEdit::ZoneScope overlay_zone;` (restores "no zone" on every return),
     then one `UiEdit::SetZone(UiEdit::Zone::X);` at the start of each overlay
-    section listed above (about 14 one-line marks) and
-    `UiEdit::SetZone(UiEdit::Zone::None);` before texts that belong to none.
+    section listed above (about 14 one-line marks, each on its own line) and
+    `UiEdit::SetZone(UiEdit::Zone::None);` before texts that belong to none
+    and right after each `_skip_*:` label, so a skipped section never lends
+    its zone to the texts that follow.
 
 No change to profiles, saved settings or the custom-key code.
 
@@ -112,13 +119,17 @@ No change to profiles, saved settings or the custom-key code.
   GestureSize. A click sound confirms it was taken. Short taps and swipes
   are never intercepted. Outside edit mode nothing changes: long presses
   run the custom keys as before.
-- "Settings locked in flight" (LockSettingsInFlight) is respected: in flight
-  with the lock on, a long press shows the existing "Settings locked in
-  flight" message and opens nothing (SystemConfiguration already does this;
-  Opener does the same for the two other dialogs).
-- Setup pages open through SystemConfiguration(0) as from the menu; the
-  bottom bar and overlays dialogs open as their Setup buttons open them.
-  Changes apply at once and are written to the profile at a clean exit.
+- "Settings locked in flight" (LockSettingsInFlight) is respected by one
+  check in OnLongPress, before the click sound, for every target that opens
+  a dialog: in flight with the lock on, it shows the existing "Settings
+  locked in flight" message and opens nothing. It is checked there because
+  SystemConfiguration skips its own lock in SIM, and the two other dialogs
+  have none.
+- Setup pages open through SystemConfiguration(0) as from the menu, which
+  suspends map drawing while the page is open (also in flight: the map is
+  frozen until the page is closed). The bottom bar and overlays dialogs open
+  as their Setup buttons open them; dlgOverlays applies its values when it
+  is closed. Changes are written to the profile at a clean exit.
 - The mode is not saved: every start begins with it off.
 
 ## Edge cases
@@ -133,6 +144,8 @@ No change to profiles, saved settings or the custom-key code.
   area (checked first).
 - An overlay that draws a bitmap instead of text has only its title/unit
   texts as zone.
+- A hidden overlay draws nothing and so records nothing: it cannot be
+  switched back on by a long press; use the Overlays setup from the menu.
 
 ## Acceptance criteria
 
@@ -142,10 +155,12 @@ Unit tests (doctest, at start-up):
    each flight mode; fixed-stripe boxes give the hint, no dialog.
 2. Stripe name maps to frmSetBottomBar / prpConfBB{stripe}, focus only.
 3. Every overlay zone maps to frmSetOverlays and its field; list open except
-   for the three top on/off switches.
-4. Zone registry: a published frame is hit, the building frame is not, the
-   stripe name wins over an overlapping overlay, a point outside misses,
-   BeginFrame with nothing recorded publishes nothing.
+   for the three top OFF/ON fields (focus only).
+4. Zone registry: only an ended frame is hit and a frame being drawn keeps
+   the last one visible; a clipped text records only its visible part; the
+   stripe name wins over an overlapping overlay; a point outside misses; a
+   frame with nothing recorded publishes nothing.
+4b. Settings lock: locked only with the lock on and flying.
 
 Linux build under Xvfb, real menus and clicks, portrait 480x800 and
 landscape 800x480, SIM:
@@ -155,11 +170,15 @@ landscape 800x480, SIM:
    holding "NAV1" above the bar opens the Bottom bar dialog on NAV1; after
    changing stripe to CRU7 holding "CRU7" opens it on CRU7, and a CRU box
    opens its value list (repeatable, in any order).
-7. Long press on the MacCready value (right) and on the target name (top
-   left) open the Map overlays dialog with the right field's list open.
+7. Long press on the MacCready value (right) opens the Map overlays dialog
+   with the Right Top list open; on the target name (top left) it opens it
+   with Top Left focused and unchanged (no help window, no toggle).
 8. SIM flight (drag to take off): edit mode stays on, the bar stays
    magenta, criteria 6 and 7 still hold; edit mode can be switched on and
    off from the menu in flight.
 9. Menu icon short tap still opens the menu; swipes change page.
+9b. With "Lock settings in flight" on, in SIM flight, a long press on a box,
+    the stripe name or an overlay shows "Settings locked in flight" and
+    opens nothing; a fixed-stripe box still shows its hint.
 10. Clean exit and restart keep the changes; edit mode starts off.
 11. Start-up tests all green and the start dialog reached; ui APK built.

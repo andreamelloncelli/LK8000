@@ -32,6 +32,11 @@ enum class Zone : uint8_t {
   Count
 };
 
+// Visible area of a clipped text (LKWriteText's ClipRect), right/bottom exclusive.
+struct ClipBox {
+  int left, top, right, bottom;
+};
+
 struct ZoneRect {
   bool valid = false;
   int left = 0, top = 0, right = 0, bottom = 0;
@@ -41,11 +46,15 @@ struct ZoneRect {
   long Area() const { return static_cast<long>(right - left) * (bottom - top); }
 };
 
+// Building is touched only by the drawing thread; published only under the
+// mutex (EndFrame swaps it, Hit reads it).
 class ZoneRegistry {
  public:
-  // Publishes what the previous frame recorded and starts a new one.
-  void BeginFrame();
-  void Record(Zone zone, int x, int y, int cx, int cy);
+  // Starts recording a frame; touches still see the last ended frame.
+  void StartFrame();
+  // Publishes the frame just drawn.
+  void EndFrame();
+  void Record(Zone zone, int x, int y, int cx, int cy, const ClipBox* clip = nullptr);
   // StripeName wins, then the smallest rectangle; Zone::None if none.
   Zone Hit(int x, int y, int margin) const;
 
@@ -57,6 +66,21 @@ class ZoneRegistry {
 };
 
 ZoneRegistry& Registry();
+
+// Records one map frame: StartFrame on construction, EndFrame on destruction,
+// so every return path of the drawing publishes what it drew.
+class FrameScope {
+ public:
+  FrameScope();
+  ~FrameScope();
+  FrameScope(const FrameScope&) = delete;
+  FrameScope& operator=(const FrameScope&) = delete;
+};
+
+// LockSettingsInFlight applies: no setup page may open now.
+inline bool SettingsLocked(bool lock_in_flight, bool flying) {
+  return lock_in_flight && flying;
+}
 
 // Zone of the texts drawn now by this thread (thread_local).
 void SetZone(Zone zone);

@@ -43,12 +43,16 @@ void TakeConfigStartPage(short config_mode, WndFrame* const frames[], size_t cou
 // opens its value list when asked.
 void ApplyPendingFocus(WndForm& form);
 
-// RenderMapWindow, before drawing: publishes the zones of the last frame.
-void BeginFrame();
-
-// LKWriteText: records a drawn text for the current zone, if any.
-inline void RecordText(int x, int y, int cx, int cy) {
-  if (CurrentZone() != Zone::None) {
+// LKWriteText: records a drawn text for the current zone, if any, cut to
+// its clip rectangle. Nothing is recorded while edit mode is off.
+inline void RecordText(int x, int y, int cx, int cy, const RECT* clip) {
+  if (CurrentZone() == Zone::None || !IsActive()) {
+    return;
+  }
+  if (clip) {
+    const ClipBox box = {clip->left, clip->top, clip->right, clip->bottom};
+    Registry().Record(CurrentZone(), x, y, cx, cy, &box);
+  } else {
     Registry().Record(CurrentZone(), x, y, cx, cy);
   }
 }

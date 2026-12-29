@@ -356,6 +356,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
         }
     }
     _skip_TopRight:
+    UiEdit::SetZone(UiEdit::Zone::None); // edit mode zone (UiEdit/README.md)
 
     UiEdit::SetZone(UiEdit::Zone::TopMid); // edit mode zone (UiEdit/README.md)
     //
@@ -370,6 +371,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
         LKWriteText(Surface, BufferValue, topbearing.cx,  topbearing.cy, WTMODE_OUTLINED, WTALIGN_CENTER, OverColorRef, true);
     }
     _skip_TopMid:
+    UiEdit::SetZone(UiEdit::Zone::None); // edit mode zone (UiEdit/README.md)
 
 
     //
@@ -549,6 +551,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
             }
 
             _skip_glider_RightMid:
+            UiEdit::SetZone(UiEdit::Zone::None); // edit mode zone (UiEdit/README.md)
             Surface.SelectObject(LK8OverlayBigFont);
             //
             // RIGHT BOTTOM  AUX-3
@@ -596,6 +599,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
                 LKWriteBoxedText(Surface, rc, BufferValue, rcx, yAltSafety, WTALIGN_RIGHT, RGB_WHITE, RGB_WHITE);
             }
             _skip_glider_RightBottom: ;
+            UiEdit::SetZone(UiEdit::Zone::None); // edit mode zone (UiEdit/README.md)
         } else { // ISGLIDER
             int unit_len=0;
             lk::strcpy(BufferTitle, _T(""));
@@ -635,6 +639,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
             }
 
             _skip_para_RightMid:
+            UiEdit::SetZone(UiEdit::Zone::None); // edit mode zone (UiEdit/README.md)
 
 
             lk::strcpy(BufferTitle, _T(""));
@@ -681,6 +686,7 @@ void MapWindow::DrawLook8000(LKSurface& Surface, const RECT& rc) {
 
             }
             _skip_para_RightBottom: ;
+            UiEdit::SetZone(UiEdit::Zone::None); // edit mode zone (UiEdit/README.md)
         }
     } // end no UseGates()
 
