@@ -23,7 +23,7 @@ jobs:
       matrix:
         include:
           - api: 23
-            extra: -partition-size 8192   # older images ignore disk-size: room for three 120 MB APKs
+            extra: -wipe-data   # the API 23 image keeps a 256 MB data partition unless it is rebuilt at disk-size
           - api: 35
             extra: ''
 
