@@ -1,0 +1,88 @@
+name: Android emulator tests
+
+# The android-tests suite on the official emulator (headless, KVM), against the published LK8000-ui APK and a
+# fake Soar Studio inside the job. Minimum supported Android (API 23) and a recent one (API 35).
+on:
+  push:
+    branches: [android-tests]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emulator:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [23, 35]
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install OCR and QR tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes tesseract-ocr tesseract-ocr-eng zbar-tools
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install Python packages
+        run: python -m pip install -r android-tests/requirements.txt
+
+      - name: Setup Java JDK (keytool)
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Run the suite on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          LK_SHOTS_ALWAYS: '1'
+          PYTHON: python
+        with:
+          api-level: ${{ matrix.api }}
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disk-size: 8G
+          ram-size: 3072M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -camera-back none -camera-front none
+          disable-animations: true
+          script: ./android-tests/suite.sh
+
+      - name: Summary
+        if: always()
+        run: |
+          python - <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          import xml.etree.ElementTree as ET, pathlib
+          p = pathlib.Path("android-tests/out/junit.xml")
+          print("## API ${{ matrix.api }}")
+          if not p.exists():
+              print("no JUnit report"); raise SystemExit
+          for case in ET.parse(p).getroot().iter("testcase"):
+              state = "failed" if case.find("failure") is not None or case.find("error") is not None else \
+                      "skipped" if case.find("skipped") is not None else "passed"
+              print(f"- {state}: {case.get('classname')}.{case.get('name')} ({float(case.get('time', 0)):.0f}s)")
+          EOF
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-tests-api-${{ matrix.api }}
+          path: |
+            android-tests/out
+            !android-tests/out/apks
+            !android-tests/out/certs
+          retention-days: 14

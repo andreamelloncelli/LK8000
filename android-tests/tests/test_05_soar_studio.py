@@ -1,0 +1,165 @@
+# Soar Studio connection against the fake server: what is Android-only in it is the certificate store read by
+# http_session (android_ca_bundle), the private folder of the token (GetPrivateFilesDir), "Open link"
+# (an ACTION_VIEW intent), the device network, and the background upload. The protocol logic itself is
+# covered by the doctest tests on Linux.
+
+import re
+import subprocess
+import time
+
+import pytest
+
+from conftest import PACKAGE, secrets_in
+from lktest import fake, flows, lk, ocr
+
+LINK = "files/soarsync-link.json"
+
+
+@pytest.fixture
+def paired(app):
+    flows.start_to_map(app)
+    flows.pair(app)
+    return app
+
+
+def _decode_qr(image, path):
+    image.save(path)
+    r = subprocess.run(["zbarimg", "--quiet", "--raw", str(path)], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+def test_pairing_with_code_qr_and_open_link(app, tmp_path):
+    dev = app
+    flows.start_to_map(dev)
+    lk.open_soar_panel(dev)
+    lk.tap_text(dev, "Connect", until="Code")
+    grant = fake.wait_pending_grant()
+    expected_link = f"{fake.ORIGIN}/#/device?code={grant['user_code']}"
+    image = dev.screenshot("code and qr")
+    assert ocr.find(image, grant["user_code"]) is not None, "the code is not shown"
+    assert _decode_qr(image, tmp_path / "qr.png") == expected_link
+    dev.logcat_clear()
+    lk.tap_text(dev, "Open link")
+    end = time.time() + 20
+    seen = ""
+    while time.time() < end:
+        log = dev.logcat()
+        seen = "\n".join(line for line in log.splitlines() if "android.intent.action.VIEW" in line or "No Activity found" in line)
+        if "10.0.2.2" in seen or "No Activity found" in seen:
+            break
+        time.sleep(1)
+    assert "android.intent.action.VIEW" in seen and "10.0.2.2" in seen, f"no browser intent with the link: {seen!r}"
+    # back to LK8000 (singleInstance: brought to front), then the website approves
+    dev.start()
+    fake.approve(grant["user_code"])
+    lk.wait_for(dev, "Connected to pilot-01", timeout=90)
+    paths = [e["path"] for e in fake.log()]
+    assert "/api/v1/device/authorize" in paths and "/api/v1/device/token" in paths
+
+
+def test_token_kept_in_private_storage_only(paired):
+    dev = paired
+    listing = dev.run_as(f"ls -l {LINK}")
+    assert listing.startswith("-rw-------"), f"token file mode: {listing!r}"
+    content = dev.run_as(f"cat {LINK}")
+    assert '"origin":"https://10.0.2.2:8443"' in content.replace(" ", "")
+    assert "pilot-01" in content and "sst_r_" in content
+    external = dev.sh(f"grep -rl sst_ {dev.external_dir()} 2>/dev/null")
+    assert external.strip() == "", f"token text found in shared storage: {external.strip()}"
+    log = dev.logcat()
+    assert not secrets_in(log), "a token appears in logcat"
+    logs = dev.sh(f"cat {dev.external_dir()}/soarsync-logs/* 2>/dev/null")
+    assert logs and not secrets_in(logs), "connection logs missing or holding a token"
+
+
+def test_refused_pairing_stores_nothing(app):
+    dev = app
+    flows.start_to_map(dev)
+    flows.pair(dev, approve=False)
+    assert "No such file" in dev.run_as(f"ls {LINK} 2>&1")
+
+
+def test_flight_uploaded_automatically_after_start(paired, tmp_path):
+    """A flight closed after pairing goes up on its own 60 s after LK8000 starts, gzip-compressed and
+    streamed, byte for byte."""
+    dev = paired
+    data, sha = flows.make_igc(seed=int(time.time()))
+    lk.close_dialogs(dev)
+    dev.stop()
+    written = flows.push_flight(dev, tmp_path, "2026-01-01-XLK-T01-01.IGC", data)
+    flows.wait_settled(written, settle_s=5)
+    dev.start()
+    lk.enter_sim(dev)
+    entry = fake.wait_log(lambda e: e["path"] == "/api/v1/flights" and e.get("status") == 201, timeout=240,
+                          what="flight upload")
+    assert entry["sha256"] == sha
+    assert entry["content_encoding"] == "gzip"
+    assert fake.flight_bytes(sha) == data
+
+
+def test_network_drop_mid_upload_then_sent_once(paired, tmp_path):
+    """The connection is cut after 20 KB of the body: nothing stored, no crash; the next send stores the
+    flight once."""
+    dev = paired
+    data, sha = flows.make_igc(seed=int(time.time()) + 1, points=20000)
+    written = flows.push_flight(dev, tmp_path, "2026-01-01-XLK-T01-02.IGC", data)
+    fake.fault("drop_upload", count=1, after_bytes=20000)
+    flows.wait_settled(written)
+    lk.tap_text(dev, "Send flights")
+    fake.wait_log(lambda e: e["path"] == "/api/v1/flights" and e.get("status") == "dropped", timeout=120,
+                  what="first, cut upload")
+    assert sha not in fake.flights()
+    assert dev.pid() is not None
+    end = time.time() + 300
+    while time.time() < end and sha not in fake.flights():
+        if ocr.find(dev.screenshot("panel"), "Send flights"):
+            lk.tap_text(dev, "Send flights")
+        time.sleep(10)
+    assert sha in fake.flights(), "the flight was never sent again"
+    uploads = [e for e in fake.log() if e["path"] == "/api/v1/flights" and e.get("sha256") == sha]
+    assert len([e for e in uploads if e.get("status") == 201]) == 1
+
+
+def test_no_network_then_network_back(paired, tmp_path):
+    """Offline: Send flights fails quietly, the app keeps running; back online it sends."""
+    dev = paired
+    data, sha = flows.make_igc(seed=int(time.time()) + 2)
+    written = flows.push_flight(dev, tmp_path, "2026-01-01-XLK-T01-03.IGC", data)
+    flows.wait_settled(written)
+    logs = f"{dev.external_dir()}/soarsync-logs"
+    count = lambda: len(dev.sh(f"ls {logs} 2>/dev/null").split())
+    before = count()
+    dev.sh("svc wifi disable; svc data disable")
+    try:
+        lk.tap_text(dev, "Send flights")
+        end = time.time() + 90  # the app tries, fails and writes its sync log
+        while time.time() < end and count() <= before:
+            time.sleep(2)
+        assert count() > before, "no sync attempt was logged while offline"
+        assert sha not in fake.flights()
+        assert dev.pid() is not None
+    finally:
+        dev.sh("svc wifi enable; svc data enable")
+    end = time.time() + 240
+    while time.time() < end and sha not in fake.flights():
+        if ocr.find(dev.screenshot("panel"), "Send flights"):
+            lk.tap_text(dev, "Send flights")
+        time.sleep(10)
+    assert sha in fake.flights()
+
+
+def test_expired_access_token_is_refreshed_and_saved(paired, tmp_path):
+    dev = paired
+    before = dev.run_as(f"cat {LINK}")
+    fake.expire_access()
+    data, sha = flows.make_igc(seed=int(time.time()) + 3)
+    written = flows.push_flight(dev, tmp_path, "2026-01-01-XLK-T01-04.IGC", data)
+    flows.wait_settled(written)
+    lk.tap_text(dev, "Send flights")
+    fake.wait_log(lambda e: e["path"] == "/api/v1/flights" and e.get("status") == 201 and e.get("sha256") == sha,
+                  timeout=180, what="upload after refresh")
+    grants = [e.get("grant_type") for e in fake.log() if e["path"] == "/api/v1/device/token"]
+    assert "refresh_token" in grants
+    after = dev.run_as(f"cat {LINK}")
+    assert after != before, "the rotated refresh token was not saved"
+    assert dev.run_as(f"ls -l {LINK}").startswith("-rw-------")
