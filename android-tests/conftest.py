@@ -45,6 +45,7 @@ def dev():
 def installed(dev):
     """The LK8000-ui APK under test, installed once for the run (tests clear its data instead)."""
     path = apk("LK8000-ui")
+    dev.wait_package_manager()
     dev.uninstall()
     out = dev.install(path, grant=True)
     assert "Success" in out, f"install failed: {out}"

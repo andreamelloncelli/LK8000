@@ -75,7 +75,17 @@ def test_process_death_in_background_then_clean_start(on_map):
     # the sticky foreground service may bring a new process up by itself: either way the old one is gone
     assert dev.pid() != pid, "the process survived kill -9"
     dev.start()
-    lk.enter_sim(dev)
+    # a new process started by the sticky service shows the start screen or, if already past it, the map
+    end = time.time() + 240
+    while time.time() < end:
+        image = dev.screenshot("after restart")
+        if lk.menu_icon(image):
+            break
+        if ocr.find(image, "SIM", exact=True):
+            lk.enter_sim(dev)
+            break
+        time.sleep(2)
+    lk.wait_map(dev, timeout=60)
     assert "fictitious" in dev.run_as("cat files/keep-02.txt")
     assert not fatal_lines(dev.logcat())
 

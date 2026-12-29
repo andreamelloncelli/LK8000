@@ -64,7 +64,7 @@ class Device:
         if self.installed(package):
             self.adb("uninstall", package, check=False, timeout=180)
 
-    def install(self, apk, grant=False, replace=False, tries=3):
+    def install(self, apk, grant=False, replace=False, tries=4):
         """adb install; returns its output with errors. Retried: the emulator's package manager sometimes
         refuses a large APK right after boot (a fault of the environment, not of the APK)."""
         args = ["install"] + (["-r"] if replace else []) + (["-g"] if grant else []) + [str(apk)]
@@ -75,9 +75,19 @@ class Device:
             out = (r.stdout + r.stderr).decode(errors="replace")
             if "Success" in out:
                 return out
-            self.adb("wait-for-device", timeout=120, check=False)
-            time.sleep(10)
+            self.wait_package_manager()
         return out
+
+    def wait_package_manager(self, timeout=240):
+        """Waits until the package manager answers (the API 23 image sometimes restarts its system server
+        shortly after booting)."""
+        self.adb("wait-for-device", timeout=timeout, check=False)
+        end = time.time() + timeout
+        while time.time() < end:
+            if "package:" in self.sh("pm path android", timeout=30):
+                return True
+            time.sleep(3)
+        return False
 
     def start(self, package=PACKAGE):
         self.sh(f"am start -W -n {package}/{ACTIVITY}", timeout=60)
