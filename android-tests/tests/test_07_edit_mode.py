@@ -17,6 +17,8 @@ def edit_mode_on(app):
     lk.open_config2(dev)
     lk.tap_text(dev, "Edit mode")
     end_image = lk.wait_map(dev, timeout=30)
+    # the "Edit mode on" message takes the next touch to close itself: wait until it has gone
+    lk.wait_for(dev, "Edit mode on", timeout=30, gone=True)
     bar = lk.bottom_bar(end_image)
     assert bar is not None
     return dev

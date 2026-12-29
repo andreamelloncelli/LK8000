@@ -100,6 +100,11 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell svc power stayon true
+# location on, as on a phone in use (the flight test feeds the GPS provider through the emulator console)
+adb shell settings put secure location_providers_allowed +gps >/dev/null 2>&1
+adb shell settings put secure location_providers_allowed +network >/dev/null 2>&1
+adb shell settings put secure location_mode 3 >/dev/null 2>&1
+adb shell cmd location set-location-enabled true >/dev/null 2>&1
 # Android's one-time "Viewing full screen" hint would cover LK8000 (immersive mode) in every test
 adb shell settings put secure immersive_mode_confirmations confirmed
 cd "$HERE"

@@ -67,7 +67,8 @@ def test_process_death_in_background_then_clean_start(on_map):
     dev.run_as("echo fictitious > files/keep-02.txt")
     dev.key("KEYCODE_HOME")
     pid = dev.pid()
-    dev.run_as(f"kill -9 {pid}")
+    # as the app's own user; on images where adb is root (API 23) directly
+    dev.sh(f"kill -9 {pid}") if dev.sh("id -u").strip() == "0" else dev.run_as(f"kill -9 {pid}")
     end = time.time() + 20
     while time.time() < end and dev.pid() == pid:
         time.sleep(1)
