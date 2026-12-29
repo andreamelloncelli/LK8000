@@ -21,7 +21,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [23, 35]
+        include:
+          - api: 23
+            extra: -partition-size 8192   # older images ignore disk-size: room for three 120 MB APKs
+          - api: 35
+            extra: ''
+
     steps:
       - uses: actions/checkout@v5
 
@@ -61,7 +66,7 @@ jobs:
           profile: pixel_6
           disk-size: 8G
           ram-size: 3072M
-          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -camera-back none -camera-front none
+          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -camera-back none -camera-front none ${{ matrix.extra }}
           disable-animations: true
           script: ./android-tests/suite.sh
 

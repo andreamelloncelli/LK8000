@@ -36,6 +36,11 @@ def _backup_and_reinstall(dev, transport, setup):
     dev.sh(f"pm uninstall --user 0 {PACKAGE}")
     out = dev.adb("install", "-t", str(apk("LK8000-ui")), timeout=600, check=False)
     assert "Success" in out, out
+    # restore at install may not run on a test transport: ask for it from the newest backup set
+    sets = dev.sh("bmgr list sets")
+    token = next((line.split(":")[0].strip() for line in sets.splitlines() if ":" in line), None)
+    if token:
+        dev.sh(f"bmgr restore {token} {PACKAGE}", timeout=180)
     end = time.time() + 60
     files = ""
     while time.time() < end:

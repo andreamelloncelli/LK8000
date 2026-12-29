@@ -19,6 +19,7 @@ class Flight(threading.Thread):
         super().__init__(daemon=True)
         self.dev, self.plan = dev, [(ground_s, 0.0), (flight_s, 50.0), (landed_s, 0.0)]
         self.stop = threading.Event()
+        self.answers = []   # the console's first answers, for the report
 
     def run(self):
         lon, lat, alt = 9.05, 45.05, 400.0
@@ -28,7 +29,9 @@ class Flight(threading.Thread):
                     return
                 lat += knots * 0.514 / 111_000          # north, metres per second to degrees
                 alt = 900.0 if knots else 400.0
-                self.dev.geo_fix(lon, lat, alt, knots)
+                answer = self.dev.geo_fix(lon, lat, alt, knots)
+                if len(self.answers) < 3:
+                    self.answers.append(answer.strip())
                 self.stop.wait(1)
 
 
@@ -44,6 +47,7 @@ def flying(app):
     lk.wait_map(dev)
     flight = Flight(dev)
     flight.start()
+    dev.flight = flight
     yield dev
     flight.stop.set()
 
@@ -59,7 +63,8 @@ def _wait_log(dev, text, timeout):
 
 def test_flight_logged_on_internal_gps_and_sent_after_landing(flying):
     dev = flying
-    assert _wait_log(dev, ". TAKEOFF @", 120), "LK8000 never saw a take-off from the emulator's GPS"
+    assert _wait_log(dev, ". TAKEOFF @", 120), \
+        f"LK8000 never saw a take-off from the emulator's GPS; console answers: {dev.flight.answers}"
     assert _wait_log(dev, ". LANDED @", 240), "LK8000 never saw the landing"
     folder = dev.external_dir() + "/_Logger"
     names = [n for n in dev.sh(f"ls {folder}").split() if n.upper().endswith(".IGC")]

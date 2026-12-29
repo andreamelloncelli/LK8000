@@ -126,10 +126,29 @@ class Device:
         self.sh(f"input keyevent {name}")
 
     # ---- emulator console ------------------------------------------------------------------------------
-    def geo_fix(self, lon, lat, alt_m, knots, satellites=9):
-        """A GPS fix through the emulator console: what the phone's own GPS provider would report."""
-        self.adb("emu", "geo", "fix", f"{lon:.6f}", f"{lat:.6f}", f"{alt_m:.0f}", str(satellites), f"{knots:.1f}",
-                 timeout=20, check=False)
+    def geo_fix(self, lon, lat, alt_m, knots, course=0.0):
+        """A GPS fix through the emulator console, as NMEA (GGA for position and height, RMC for speed and
+        course): what the phone's own GPS provider would report. Returns the console's answer."""
+        now = time.gmtime()
+        hms = time.strftime("%H%M%S.00", now)
+
+        def dm(value, width):
+            deg = int(value)
+            return f"{deg:0{width}d}{(value - deg) * 60:07.4f}"
+
+        def sentence(body):
+            check = 0
+            for ch in body:
+                check ^= ord(ch)
+            return f"${body}*{check:02X}"
+
+        gga = sentence(f"GPGGA,{hms},{dm(lat, 2)},N,{dm(lon, 3)},E,1,09,0.9,{alt_m:.1f},M,0.0,M,,")
+        rmc = sentence(f"GPRMC,{hms},A,{dm(lat, 2)},N,{dm(lon, 3)},E,{knots:.1f},{course:.1f},"
+                       f"{time.strftime('%d%m%y', now)},,,A")
+        out = ""
+        for nmea in (gga, rmc):
+            out += self.adb("emu", "geo", "nmea", nmea, timeout=20, check=False)
+        return out
 
     # ---- logs ---------------------------------------------------------------------------------------
     def logcat_clear(self):
