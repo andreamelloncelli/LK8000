@@ -1,0 +1,53 @@
+name: Android ui test APK
+
+# ui: the ui APK (package org.lk8000.ui, "LK8000-ui"), the map-screen edit mode test build, talking to Soar Studio develop.
+# Installs next to the other versions, with its own data folder. main stays the original upstream.
+on:
+  push:
+    branches: [ui]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes xsltproc imagemagick fonts-dejavu zip
+
+      - name: Setup Java JDK
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Install NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "cmake;4.1.2"
+
+      - name: Build ui APK
+        working-directory: ./android-studio
+        run: ./gradlew --no-daemon app:assembleUi
+
+
+      - name: Check the build was made for Soar Studio develop
+        run: "! grep -rqs -- -DSOAR_SERVER_PRODUCTION android-studio/app/.cxx"
+
+      # A fixed pre-release, so a phone can download the APK from one link without signing in.
+      - name: Publish APK to the ui-test pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android-studio/app/build/outputs/apk/ui/*.apk LK8000-ui.apk
+          gh release view ui-test >/dev/null 2>&1 || gh release create ui-test --prerelease --target "$GITHUB_SHA" --title "LK8000-ui test build" --notes "Built from the ui branch (map-screen edit mode); talks to Soar Studio develop. Installs next to LK8000 with its own data folder."
+          gh release upload ui-test LK8000-ui.apk --clobber

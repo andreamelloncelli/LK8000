@@ -122,6 +122,13 @@ android {
             applicationIdSuffix ".sync"
             matchingFallbacks = ["debug"]
         }
+        // Test build of the map-screen edit mode (branch ui): same idea as sync, own package,
+        // name, icon and data folder, talking to Soar Studio develop.
+        ui {
+            initWith(buildTypes.debug)
+            applicationIdSuffix ".ui"
+            matchingFallbacks = ["debug"]
+        }
         beta {
             initWith(buildTypes.release)
 
