@@ -37,15 +37,6 @@ CA_NAME=$(basename "$CA_FILE")
 #    for this step. Nothing on the emulator's disk changes.
 adb wait-for-device
 API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
-# A freshly wiped API 23 image reports "booted" while /data is still the small temporary filesystem of its
-# first-boot encryption step; then the framework restarts on the real partition. Wait for that.
-for i in $(seq 1 150); do
-  [ "$API" -ge 24 ] && break
-  size=$(adb shell df /data 2>/dev/null | tail -1 | awk '{print $2}' | tr -d '\r')
-  case "$size" in *G) break ;; esac
-  sleep 2
-done
-until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do sleep 2; done
 log "API level $API"
 adb root >/dev/null 2>&1
 for i in $(seq 1 30); do
@@ -79,14 +70,12 @@ for z in $(adb shell 'ps -A 2>/dev/null || ps' | tr -d '\r' | awk '$NF ~ /^zygot
   fi
 done
 adb shell "ls /system/etc/security/cacerts/$CA_NAME" | tee "$OUT/ca-check.txt"
-if [ "$API" -ge 24 ]; then
-  adb unroot >/dev/null 2>&1
-  for i in $(seq 1 30); do
-    adb wait-for-device
-    [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" != "0" ] && break
-    sleep 1
-  done
-fi  # API 23 emulator images run adbd as root by default: left as it is
+adb unroot >/dev/null 2>&1
+for i in $(seq 1 30); do
+  adb wait-for-device
+  [ "$(adb shell id -u 2>/dev/null | tr -d '\r')" != "0" ] && break
+  sleep 1
+done
 # the package manager must answer before anything is installed
 for i in $(seq 1 60); do
   adb shell pm path android 2>/dev/null | grep -q package: && break
@@ -111,9 +100,6 @@ adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb shell svc power stayon true
 # location on, as on a phone in use (the flight test feeds the GPS provider through the emulator console)
-adb shell settings put secure location_providers_allowed +gps >/dev/null 2>&1
-adb shell settings put secure location_providers_allowed +network >/dev/null 2>&1
-adb shell settings put secure location_mode 3 >/dev/null 2>&1
 adb shell cmd location set-location-enabled true >/dev/null 2>&1
 # Android's one-time "Viewing full screen" hint would cover LK8000 (immersive mode) in every test
 adb shell settings put secure immersive_mode_confirmations confirmed

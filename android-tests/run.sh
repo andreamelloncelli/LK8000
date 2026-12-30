@@ -1,7 +1,7 @@
 #!/bin/bash
 # One command on a Linux computer with KVM: starts the emulator without a window, runs the suite (which
 # installs the APK), writes the reports to android-tests/out, and shuts the emulator down.
-#   android-tests/run.sh [--api 35|23] [pytest arguments...]
+#   android-tests/run.sh [--api 35] [pytest arguments...]
 # Needs: Android SDK (ANDROID_HOME or ANDROID_SDK_ROOT) with platform-tools, emulator and the system image
 # "system-images;android-<api>;google_apis;x86_64"; python3 with requirements.txt; tesseract-ocr, zbar-tools,
 # openssl, curl, a JDK (keytool). Nothing is installed by this script: it says what is missing and stops.

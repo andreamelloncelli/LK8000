@@ -1,11 +1,16 @@
 name: Android emulator tests
 
 # The android-tests suite on the official emulator (headless, KVM), against the published LK8000-ui APK and a
-# fake Soar Studio inside the job. Minimum supported Android (API 23) and a recent one (API 35).
+# fake Soar Studio inside the job. Recent Android only (API 35): Android 6 is out of scope by decision (2026-12-30).
 on:
   push:
     branches: [android-tests]
   workflow_dispatch:
+    inputs:
+      pytest_args:
+        description: 'pytest arguments to run only some tests, e.g. -m core or -k soar (empty: the whole suite)'
+        required: false
+        default: ''
 
 concurrency:
   group: android-emulator-tests-${{ github.ref }}
@@ -21,11 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - api: 23
-            extra: -wipe-data   # the API 23 image keeps a 256 MB data partition unless it is rebuilt at disk-size
-          - api: 35
-            extra: ''
+        api: [35]
 
     steps:
       - uses: actions/checkout@v5
@@ -66,9 +67,9 @@ jobs:
           profile: pixel_6
           disk-size: 8G
           ram-size: 3072M
-          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -camera-back none -camera-front none ${{ matrix.extra }}
+          emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -camera-back none -camera-front none
           disable-animations: true
-          script: ./android-tests/suite.sh
+          script: ./android-tests/suite.sh ${{ github.event.inputs.pytest_args }}
 
       - name: Summary
         if: always()
@@ -94,7 +95,7 @@ jobs:
           (cd android-tests/out && zip -qr "$GITHUB_WORKSPACE/report-api-${{ matrix.api }}.zip" . -x 'apks/*' 'certs/*')
           for i in 1 2 3; do
             gh release view emulator-tests >/dev/null 2>&1 || gh release create emulator-tests --prerelease --target "$GITHUB_SHA" \
-              --title "LK8000 emulator test reports" --notes "Reports of the android-tests suite (branch android-tests): report-api-23.zip and report-api-35.zip, each with report.html, junit.xml, screenshots and logcat." || true
+              --title "LK8000 emulator test reports" --notes "Reports of the android-tests suite (branch android-tests): report-api-35.zip with report.html, junit.xml, screenshots and logcat." || true
             gh release upload emulator-tests "report-api-${{ matrix.api }}.zip" --clobber && break
             sleep 10
           done

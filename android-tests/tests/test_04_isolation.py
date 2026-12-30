@@ -28,6 +28,7 @@ def side_by_side(app):
         dev.uninstall(package)
 
 
+@pytest.mark.core
 def test_builds_install_side_by_side_with_separate_ids_and_providers(side_by_side):
     dev = side_by_side
     packages = [PACKAGE] + list(OTHERS)
@@ -40,6 +41,7 @@ def test_builds_install_side_by_side_with_separate_ids_and_providers(side_by_sid
         assert not foreign, f"{p} declares another build's provider: {foreign}"
 
 
+@pytest.mark.core
 def test_uninstalling_another_build_keeps_this_one_data(side_by_side):
     dev = side_by_side
     dev.start()
@@ -53,6 +55,7 @@ def test_uninstalling_another_build_keeps_this_one_data(side_by_side):
     assert "marker" in dev.sh(f"cat {dev.external_dir()}/_Logger/keep-03.igc")
 
 
+@pytest.mark.core
 def test_private_files_are_not_readable_by_other_users(app):
     dev = app
     dev.start()
@@ -69,6 +72,7 @@ def test_private_files_are_not_readable_by_other_users(app):
         assert "MANAGE_EXTERNAL_STORAGE: granted=true" not in info
 
 
+@pytest.mark.core
 def test_ui_build_never_touches_the_shared_legacy_folder(dev, installed):
     """/sdcard/LK8000 belongs to older LK8000 installs; LKDistribution migrates and may delete it, but the
     sync and ui test builds must leave it alone (LKDistribution.copyLKDistribution, testBuild)."""

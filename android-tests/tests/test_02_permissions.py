@@ -25,6 +25,7 @@ def _app_state(dev, seconds=40):
     return dev.pid() is not None, shown, "DEMO.prf" in files
 
 
+@pytest.mark.core
 def test_all_permissions_denied_the_app_exits_or_starts_with_its_data(clean):
     """Expected (comment in LK8000.java): with a permission refused the app exits. Not acceptable: it keeps
     running without its data files (no profiles, polars, waypoints), or crashes."""
@@ -39,6 +40,7 @@ def test_all_permissions_denied_the_app_exits_or_starts_with_its_data(clean):
     assert (not alive) or data, f"app running without its data files after refusal; screen: {shown[:200]!r}"
 
 
+@pytest.mark.core
 def test_location_denied_others_allowed_no_crash(clean):
     """Location refused, the rest allowed: on Android 14+ the foreground service of type location cannot start;
     the app must not be killed for it (ForegroundServiceDidNotStartInTimeException) within a minute."""

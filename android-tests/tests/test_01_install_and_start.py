@@ -5,6 +5,8 @@ import re
 import subprocess
 import zipfile
 
+import pytest
+
 from conftest import APKS, apk, fatal_lines
 from lktest import flows, lk, system
 
@@ -18,6 +20,7 @@ def test_apk_carries_native_libraries_for_phones_and_emulators():
         assert f"lib/{abi}/libLK8000.so" in names or any(n.startswith(f"lib/{abi}/") and "LK8000" in n for n in names), abi
 
 
+@pytest.mark.core
 def test_first_start_asks_permissions_and_reaches_the_map(clean):
     """The main flow once: install state clean, permission dialogs allowed by touch, start screen, SIM, map;
     the data files are copied into the app's own folder; no crash."""

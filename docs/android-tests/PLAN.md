@@ -238,3 +238,10 @@ mobile networks and captive Wi-Fi; Railway's real certificate chain on vendor CA
 
 Consequences for section 5: the "test bridge" row of the tool table is gone; LK8000's controls are reached by
 OCR (caption match, tolerant to one or two misread letters) and by colour for the menu icon and the bar.
+
+## Decision (maintainer, 2026-12-30)
+
+Only recent Android is tested (API 35). Android 6 (API 23) is out of scope: its job is removed from the
+workflow, with the workarounds it needed. Order of work: the core tests green and stable first (first start,
+permissions, foreground service, isolation, Soar Studio pairing, upload and network drop), then the others
+one at a time, then the full suite three times in a row.

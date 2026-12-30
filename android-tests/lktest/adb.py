@@ -71,23 +71,16 @@ class Device:
         cmd = ["adb"] + (["-s", self.serial] if self.serial else []) + ["install"] + flags + [str(apk)]
         out = ""
         for attempt in range(tries):
-            if self.api < 24:
-                # the API 23 image has a small data partition: the APK waits on shared storage instead of a
-                # second copy in /data/local/tmp
-                self.adb("push", str(apk), "/sdcard/lk-install.apk", timeout=600, check=False)
-                out = self.sh(f"pm install {' '.join(flags)} /sdcard/lk-install.apk", timeout=600)
-                self.sh("rm -f /sdcard/lk-install.apk")
-            if "Success" not in out:
-                r = subprocess.run(cmd, capture_output=True, timeout=600)
-                out = (r.stdout + r.stderr).decode(errors="replace")
+            r = subprocess.run(cmd, capture_output=True, timeout=600)
+            out = (r.stdout + r.stderr).decode(errors="replace")
             if "Success" in out:
                 return out
             self.wait_package_manager()
         return out
 
     def wait_package_manager(self, timeout=240):
-        """Waits until the package manager answers (the API 23 image sometimes restarts its system server
-        shortly after booting)."""
+        """Waits until the package manager answers (the emulator can restart its system server shortly
+        after booting)."""
         self.adb("wait-for-device", timeout=timeout, check=False)
         end = time.time() + timeout
         while time.time() < end:

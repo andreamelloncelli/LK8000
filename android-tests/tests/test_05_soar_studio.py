@@ -28,6 +28,7 @@ def _decode_qr(image, path):
     return r.stdout.strip()
 
 
+@pytest.mark.core
 def test_pairing_with_code_qr_and_open_link(app, tmp_path):
     dev = app
     flows.start_to_map(dev)
@@ -57,6 +58,7 @@ def test_pairing_with_code_qr_and_open_link(app, tmp_path):
     assert "/api/v1/device/authorize" in paths and "/api/v1/device/token" in paths
 
 
+@pytest.mark.core
 def test_token_kept_in_private_storage_only(paired):
     dev = paired
     listing = dev.run_as(f"ls -l {LINK}")
@@ -72,6 +74,7 @@ def test_token_kept_in_private_storage_only(paired):
     assert logs and not secrets_in(logs), "connection logs missing or holding a token"
 
 
+@pytest.mark.core
 def test_refused_pairing_stores_nothing(app):
     dev = app
     flows.start_to_map(dev)
@@ -79,6 +82,7 @@ def test_refused_pairing_stores_nothing(app):
     assert "No such file" in dev.run_as(f"ls {LINK} 2>&1")
 
 
+@pytest.mark.core
 def test_flight_uploaded_automatically_after_start(paired, tmp_path):
     """A flight closed after pairing goes up on its own 60 s after LK8000 starts, gzip-compressed and
     streamed, byte for byte."""
@@ -97,6 +101,7 @@ def test_flight_uploaded_automatically_after_start(paired, tmp_path):
     assert fake.flight_bytes(sha) == data
 
 
+@pytest.mark.core
 def test_network_drop_mid_upload_then_sent_once(paired, tmp_path):
     """The connection is cut after 20 KB of the body: nothing stored, no crash; the next send stores the
     flight once."""
@@ -120,6 +125,7 @@ def test_network_drop_mid_upload_then_sent_once(paired, tmp_path):
     assert len([e for e in uploads if e.get("status") == 201]) == 1
 
 
+@pytest.mark.core
 def test_no_network_then_network_back(paired, tmp_path):
     """Offline: Send flights fails quietly, the app keeps running; back online it sends."""
     dev = paired

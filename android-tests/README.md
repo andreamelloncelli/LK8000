@@ -35,8 +35,9 @@ upload after N bytes, answer busy, expire tokens, and read what the app sent. To
 ## Requirements
 
 - Linux with KVM (`/dev/kvm` writable), or GitHub Actions (ubuntu runners have KVM).
-- Android SDK with `platform-tools`, `emulator` and `system-images;android-35;google_apis;x86_64`
-  (and `android-23` for the minimum version). `google_apis` images, not Play Store ones: `adb root` is
+- Android SDK with `platform-tools`, `emulator` and `system-images;android-35;google_apis;x86_64`.
+  Only recent Android is tested: Android 6 (API 23, the APK's minimum) is out of scope by decision of
+  2026-12-30. `google_apis` images, not Play Store ones: `adb root` is
   needed once per run to mount the test certificate folder.
 - `tesseract-ocr`, `zbar-tools`, `openssl`, `curl`, a JDK (`keytool`), Python 3.10+ with
   `pip install -r android-tests/requirements.txt`.
@@ -49,7 +50,6 @@ One command on a computer with KVM: starts a headless emulator, downloads the pu
 APK, runs every test, writes the reports, and shuts the emulator down:
 
     android-tests/run.sh               # API 35
-    android-tests/run.sh --api 23      # minimum supported Android
     android-tests/run.sh -k soar       # only some tests (any pytest argument)
 
 On an emulator that is already running: `android-tests/suite.sh`.
@@ -58,7 +58,13 @@ To test another APK, put it in `android-tests/out/apks/LK8000-ui.apk` before run
 are only used by the isolation tests).
 
 On GitHub Actions the workflow `.github/workflows/android-emulator-tests.yml` runs on every push to
-`android-tests` and by hand (Actions, "Android emulator tests", Run workflow), on API 23 and API 35.
+`android-tests` and by hand (Actions, "Android emulator tests", Run workflow), on API 35. The manual run
+has a "pytest_args" field to run only some tests while working on them, for example `-m core` (the core
+tests: first start, permissions, foreground service, isolation, Soar Studio pairing, upload, network loss)
+or `-k soar`.
+
+The reports of the last run are also attached to the pre-release `emulator-tests` of the repository
+(`report-api-35.zip`).
 
 ## Reports
 
