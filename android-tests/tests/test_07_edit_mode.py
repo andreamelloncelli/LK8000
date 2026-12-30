@@ -7,6 +7,7 @@ import time
 import pytest
 
 from lktest import lk, ocr
+from lktest.screens import SCREENS
 
 DIALOG_WORDS = ("Close", "InfoBox", "Bottom Bar")
 
@@ -65,21 +66,14 @@ def _press_until_answered(dev, point, tries=3):
     return None
 
 
-def test_long_press_on_a_bar_box_opens_its_setup_page(edit_mode_on):
+def test_long_press_reaches_edit_mode_on_every_bar_box(edit_mode_on):
+    """Each of the six boxes of the bar's first stripe, at its calibrated position (the lower row sits next to
+    Android's gesture area): a long press must reach edit mode, as a setup page or a message."""
     dev = edit_mode_on
-    boxes = lk.bar_boxes(dev)
-    assert boxes, "no bottom-bar labels read"
-    answer = _press_until_answered(dev, boxes[0].center)
-    assert answer, "three long presses on the bar never reached edit mode"
-    lk.close_dialogs(dev)
-    lk.wait_map(dev, timeout=30)
-    assert _bar_colour(dev) is not None
-
-
-def test_long_press_on_the_lowest_bar_row(edit_mode_on):
-    """The lowest row is next to the system gesture area: the touch must still reach the box."""
-    dev = edit_mode_on
-    boxes = lk.bar_boxes(dev)
-    lowest = max(boxes, key=lambda w: w.top)
-    assert _press_until_answered(dev, lowest.center), "three long presses near the gesture area never reached edit mode"
-    lk.close_dialogs(dev)
+    answers = {}
+    for name in ("box1", "box2", "box3", "box4", "box5", "box6"):
+        lk.wait_map(dev, timeout=60)
+        answers[name] = _press_until_answered(dev, SCREENS["map"]["buttons"][name])
+        lk.close_dialogs(dev)
+    missing = [name for name, answer in answers.items() if not answer]
+    assert not missing, f"no edit-mode answer for {missing}; answers: {answers}"

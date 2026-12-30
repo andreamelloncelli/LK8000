@@ -15,8 +15,12 @@ SCREENS = {
     "splash": {"check": "SIM", "buttons": {
         "PROFILE": (270, 2055), "EXIT": (804, 2055), "FLY": (270, 2257), "SIM": (804, 2257)}},
     "welcome": {"check": "Welcome to LK8000", "buttons": {"Close": (538, 475)}},
-    # the map is identified by the shape of its menu icon (lk.menu_icon), not by text
-    "map": {"check": None, "buttons": {"menu": (1021, 2261)}},
+    # the map is identified by the shape of its menu icon (lk.menu_icon), not by text; the six boxes of the
+    # bottom bar in its first stripe after a start (TL.Avg, GS, Alt / Track, HdWind, E.20s)
+    "map": {"check": None, "buttons": {
+        "menu": (1021, 2261),
+        "box1": (159, 2090), "box2": (478, 2090), "box3": (797, 2090),
+        "box4": (159, 2270), "box5": (478, 2270), "box6": (797, 2270)}},
     "menu": {"check": "Config", "buttons": {
         "Nav": (134, 2276), "Info": (404, 2276), "Config": (674, 2276), "Display": (944, 2276)}},
     "config1": {"check": "Config 1/3", "buttons": {"Config 1/3": (674, 2276)}},
