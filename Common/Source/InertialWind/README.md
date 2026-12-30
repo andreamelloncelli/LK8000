@@ -133,7 +133,8 @@ Each becomes at least one test. Limits are provisional until the three-dimension
 
 1. Unit tests with doctest at the bottom of the .cpp files, as in the rest of LK8000; the synthetic generator is part of the test code, deterministic from the seed.
 2. The test flights are made on purpose: the truth must be known. Recorded flights come with the recording step of the plan, compared with the wind that an instrument gives at the same moment.
-3. The Condor simulator tests the instrument version only: its sentence carries the airspeed (true, as the driver comments), the wind Condor uses and the heading of the glider (which the driver does not read today).
+3. The emulator suite of the fork (folder android-tests, Android 15 emulator, run in CI) already drives the phone: it sets the accelerometer with adb emu sensor set and the GPS with adb emu geo. It is the place for the Java-side criteria (which sensors are subscribed in each combination of the two switches, no crash when a sensor is absent, the method changed in flight) and for a phone-in-the-loop check that the module runs. It is not a place for the accuracy numbers: the timing of the commands is too coarse for the filter, so the limits are checked by the unit tests. Whether the emulator console also offers the gyroscope and the magnetic field is to be verified. Real sensors in a cockpit (vibration, mounting, magnetic mount) need a real phone, as the suite's own plan says.
+4. The Condor simulator tests the instrument version only: its sentence carries the airspeed (true, as the driver comments), the wind Condor uses and the heading of the glider (which the driver does not read today).
 
 ## Touches on existing code
 
