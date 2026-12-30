@@ -53,14 +53,24 @@ def _edit_mode_answered(dev, before_lines, timeout=20):
     return None
 
 
+def _press_until_answered(dev, point, tries=3):
+    """A status message still on screen takes the first touch to close itself, as on a phone: up to three
+    presses; the number needed is in the answer."""
+    for attempt in range(1, tries + 1):
+        before = len(dev.logcat().splitlines())
+        dev.long_press(*point, ms=1500)
+        answer = _edit_mode_answered(dev, before, timeout=15)
+        if answer:
+            return f"{answer} (press {attempt})"
+    return None
+
+
 def test_long_press_on_a_bar_box_opens_its_setup_page(edit_mode_on):
     dev = edit_mode_on
     boxes = lk.bar_boxes(dev)
     assert boxes, "no bottom-bar labels read"
-    before = len(dev.logcat().splitlines())
-    dev.long_press(*boxes[0].center, ms=1500)
-    answer = _edit_mode_answered(dev, before)
-    assert answer, "the long press on the bar did not reach edit mode"
+    answer = _press_until_answered(dev, boxes[0].center)
+    assert answer, "three long presses on the bar never reached edit mode"
     lk.close_dialogs(dev)
     lk.wait_map(dev, timeout=30)
     assert _bar_colour(dev) is not None
@@ -71,7 +81,5 @@ def test_long_press_on_the_lowest_bar_row(edit_mode_on):
     dev = edit_mode_on
     boxes = lk.bar_boxes(dev)
     lowest = max(boxes, key=lambda w: w.top)
-    before = len(dev.logcat().splitlines())
-    dev.long_press(*lowest.center, ms=1500)
-    assert _edit_mode_answered(dev, before), "the long press near the gesture area did not reach edit mode"
+    assert _press_until_answered(dev, lowest.center), "three long presses near the gesture area never reached edit mode"
     lk.close_dialogs(dev)

@@ -37,6 +37,15 @@ CA_NAME=$(basename "$CA_FILE")
 #    for this step. Nothing on the emulator's disk changes.
 adb wait-for-device
 API=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+# A freshly wiped API 23 image reports "booted" while /data is still the small temporary filesystem of its
+# first-boot encryption step; then the framework restarts on the real partition. Wait for that.
+for i in $(seq 1 150); do
+  [ "$API" -ge 24 ] && break
+  size=$(adb shell df /data 2>/dev/null | tail -1 | awk '{print $2}' | tr -d '\r')
+  case "$size" in *G) break ;; esac
+  sleep 2
+done
+until [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; do sleep 2; done
 log "API level $API"
 adb root >/dev/null 2>&1
 for i in $(seq 1 30); do
