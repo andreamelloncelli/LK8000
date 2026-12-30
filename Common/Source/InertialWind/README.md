@@ -1,8 +1,8 @@
 # InertialWind: wind from the phone's inertial sensors
 
-Status: functional specification, version 3 (after the independent functional review and the security judge), not approved. No code yet.
+Status: functional specification, version 3.1 (after the independent functional review, the security judge and the three-dimensional prototype), not approved. No code yet.
 Branch: feature/inertial-wind, from develop. The security specification is SECURITY.md in this folder.
-Numbers marked "provisional" come from the prototype filter and must be re-set with the three-dimensional prototype (listed in "Before approval") before the specification is approved.
+Numbers marked "prototype" were measured on 2026-12-30 with a three-dimensional prototype (Python, 40 seeds, 90th percentile of the error, ideal coordinated turns; it does not model sideslip, wind that changes with altitude or turbulence). Numbers marked "provisional" are choices not yet measured. Both are re-checked on the C++ synthetic flights.
 
 ## Purpose
 
@@ -70,7 +70,7 @@ Confirmation: an estimate that differs from the wind in use by more than 3 m/s i
 5. GPS latency: estimated; an unknown delay of 0 to 1 s must not break the limits of the criteria.
 6. Initializing: from take-off until the glider has turned at least 90 degrees with the phone alone, or 45 degrees with an instrument airspeed. Turns in the first 120 s after take-off (on tow) are not counted.
 7. Valid: the angle of turn above is a minimum, not a rule: the state becomes Valid, and the wind is published, only when the declared uncertainty is at most 1.0 m/s (provisional; a decision of the owner) and the turn minimum is met.
-8. Held: when there is no valid estimate, or in straight flight, the last estimate stays in the module and its uncertainty grows: provisionally 0.5 m/s per minute and 1 m/s per 100 m of altitude change. With an instrument airspeed the filter keeps estimating in straight flight; the state is still Held, the wind is not published.
+8. Held: when there is no valid estimate, or in straight flight, the last estimate stays in the module and its uncertainty grows: provisionally 1.0 m/s per minute and 1 m/s per 100 m of altitude change (the prototype shows that a wind that changes by 3 m/s in a minute is not seen in a glide and is not covered even so; the criterion uses 1.5 m/s). With an instrument airspeed the filter keeps estimating in straight flight; the state is still Held, the wind is not published.
 8a. Instrument airspeed that is wrong but plausible (an offset, IAS sent as TAS, a unit error, a slow ramp, a value that stays after the instrument disconnects: the program never expires it): in a turn the instrument's airspeed must agree with the airspeed that the turn itself gives, within a fixed bound, otherwise the instrument is distrusted for a fixed time (60 s, no flapping) and the module continues as phone alone with the phone-alone turn minimum. An airspeed not refreshed for 3 s is absent. A single bad sample is dropped and counted; it never counts against the filter.
 9. Reset: take-off and landing reset the module's state; the wind in use and the store are not touched. Nothing invented is ever published: with no valid estimate the wind stays as it was.
 10. Wind faster than 30 m/s is rejected.
@@ -103,20 +103,20 @@ S1 (gliders): 60 s of straight level flight at 36 m/s on a random heading, then 
 
 Each becomes at least one test. Limits are provisional until the three-dimensional prototype confirms them.
 
-1. Phone alone, S1: error at most 1.0 m/s after 360 degrees and at most 0.5 m/s after three turns.
-2. With an instrument airspeed, S1: at most 1.0 m/s after 90 degrees and at most 0.4 m/s after 360 degrees.
-3. Publishing point: at the moment the state first becomes Valid, the error is at most twice the declared uncertainty and the declared uncertainty is at most the publishing limit; with the phone alone this happens after the first 360 degrees at the latest.
-4. GPS latency of 0.5 s and of 1.0 s, unknown to the filter: the limits of criteria 1 and 2 hold, or looser limits that the prototype justifies and the owner accepts.
-5. A first-harmonic compass deviation of 10 degrees: phone alone, error after three turns at most 0.6 m/s. Gyroscope drift 2 degrees per second and noise three times larger: the same limit.
+1. Phone alone, S1: error at most 1.0 m/s after 360 degrees and at most 0.3 m/s after three turns (prototype: 0.51 and 0.15; at 90 degrees 3.6, at 180 degrees 1.2). The result does not depend on how the phone is mounted (prototype: flat, upright, tilted, within 0.1 m/s).
+2. With an instrument airspeed, S1: at most 1.2 m/s after 90 degrees and at most 0.4 m/s after 360 degrees (prototype: 0.79 to 1.1 and 0.28).
+3. Publishing point: at the moment the state first becomes Valid, the error is at most twice the declared uncertainty and the declared uncertainty is at most the publishing limit; the prototype needs the filter's own uncertainty multiplied by 2 (provisional factor) for this to hold in 90% of the runs, and then publishes the phone-alone wind after about 170 degrees of turn with a 90th-percentile error of 1.3 m/s, and the instrument version after about 90 degrees with 1.0 m/s; a full turn gives 0.5 m/s. These are the real figures of "faster than the circling method".
+4. GPS latency of 0.5 s and of 1.0 s, unknown to the filter: the limits of criteria 1 and 2 hold (prototype, phone alone at 360 degrees: 0.49 and 0.72 m/s, but only if the module estimates the latency; without that, 1.4 m/s and a glide error of 1.1 m/s). With 1.0 s the reliability criterion is met in only 80% of the runs even with the factor 2: more work on the latency handling, or a larger factor.
+5. Gyroscope drift 2 degrees per second and noise three times larger: error after three turns at most 0.6 m/s (prototype 0.21; 0.76 at 360 degrees). A compass deviation is of no concern to the phone-alone version, which in the prototype does not use the compass at all; with an instrument the compass is used only in level flight.
 6. Compass error in a bank as in the standard flight, dips 62 and 67: the limits of criteria 1 and 2 hold, and the glide that follows the turns has error at most 0.6 m/s with an instrument and 1.0 m/s phone alone.
 7. Reliability: at 90, 180 and 360 degrees and after three turns, the real error is at most twice the declared uncertainty, in at least 90% of the runs, on S1 and on every disturbed flight of these criteria (4, 5, 6 and 9 to 14), not only on S1.
 8. Straight flight only: with the phone alone the state never becomes Valid; with an instrument the state is Held, nothing is published and the declared uncertainty is at least 1.5 m/s.
-9. Wind that changes with altitude (1 m/s per 100 m in a 2 m/s climb): the declared uncertainty covers the real error (criterion 7). A wind that changes by 3 m/s during the glide: the same.
+9. Wind that changes with altitude (1 m/s per 100 m in a 2 m/s climb): the declared uncertainty covers the real error (criterion 7). A wind that changes by 1.5 m/s during a 60 s glide: the same. (Prototype: a change of 3 m/s in 60 s is not seen in the glide, error 3.0 m/s, and no slowly growing uncertainty covers it: a real limit of the method.)
 10. Airspeed that varies by plus and minus 2 m/s once per turn: the error is below 1.0 m/s and the declared uncertainty covers it.
-11. Instrument airspeed with a scale error of 3 to 7%: error in the glide at most 0.6 m/s.
+11. Instrument airspeed with a scale error of 3 to 7%: error in the glide at most 0.6 m/s (prototype: 0.16 with a scale-error state in the filter; 1.9 m/s at 5% and 2.6 at 7% without it).
 12. The phone moved (yaw step 20 degrees, tilt step 15 degrees) in a glide and in a turn: the uncertainty rises at once and the error is back inside the limits of criterion 1 within 60 s.
 13. Magnetic disturbance that changes direction, and a field permanently outside 10 to 100 microtesla: wind error within the limits and no loss of the method.
-14. Vibration and turbulence on the gyroscope and the accelerometer (band-limited noise, 10 times S1) and a one-sample GPS outlier of 15 m/s: error at most 1.5 times the limits of criteria 1 and 2.
+14. Vibration and turbulence on the gyroscope and the accelerometer (noise three times S1) and a one-sample GPS outlier of 15 m/s: error at most 1.5 times the limits of criteria 1 and 2 (prototype at three times: 0.51 and 0.25; at eleven times it fails, 1.3 at 360 degrees and 0.8 after three turns with reliability met in 57 to 75%: the filter must adapt its measurement noise, or the limit of vibration is stated).
 15. The wind LK8000 shows: after three turns of S1 in the instrument version, the wind in the store (the value in the wind values) is within 0.6 m/s of the truth; phone alone within 1.0 m/s. Quality 6 is never written; an estimate of 30 m/s or more never reaches the store.
 16. Missing sensors: no gyroscope, no accelerometer, no magnetic sensor: each gives Unavailable, nothing published; no magnetic sensor alone does not stop the phone-alone version if the decision on the compass allows it.
 17. Garbage: a million random, infinite, missing or out-of-range samples, in any order: no crash, no non-finite output, the uncertainty finite and positive.
@@ -177,5 +177,5 @@ This is the real list, so that the size of the change to shared code is approved
 
 ## Before approval
 
-1. A three-dimensional prototype (three-axis sensors, mounting, latency, compass error in a bank) that re-sets the provisional numbers above.
+1. Done on 2026-12-30: the three-dimensional prototype (three-axis sensors, three mountings, latency, compass left out in turns, instrument scale error), with the numbers above; scripts and results in the Brain App vault. To redo after the decisions, and again on the C++ synthetic flights.
 2. The owner's answers to the decisions.
