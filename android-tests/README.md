@@ -12,10 +12,12 @@ The suite lives outside the app: it changes nothing in LK8000's code and drives 
 
 LK8000 draws its whole window itself (OpenGL), so Android's view tools cannot see its buttons.
 
-- LK8000's buttons are found by their caption with OCR (tesseract) on screenshots, then tapped at the centre
-  of the text found. No hand-written coordinates. Picture buttons without text are found from the text next to
-  them (the add button beside "Tracking Profile"). The menu icon and the bottom bar are found by their look
-  (a flat band at the bottom of the screen and the round icon at its right end).
+- The emulator always runs at 1080x2400, 420 dpi (pixel_6 profile; `suite.sh` sets and checks it). At one
+  resolution LK8000 puts each button in the same place, so `lktest/screens.py` keeps one map per screen,
+  button name to position, calibrated once from screenshots. Before every tap the screen is identified by
+  its own text (OCR, tesseract), so a layout that moved fails with "not on screen" instead of a blind tap.
+- OCR finds what moves: list items, the Soar Studio row, the bottom-bar boxes. The menu icon and the
+  bottom bar are found by their look (the round icon at the bottom right, the flat band around it).
 - Android's own screens (permission dialogs) through UI Automator (`uiautomator dump`, resource ids).
 - Checks read logcat, the app's private files through `run-as` (the APK is debuggable), its folder on shared
   storage, `dumpsys`, and the request log of the fake Soar Studio.

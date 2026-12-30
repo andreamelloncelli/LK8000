@@ -7,6 +7,7 @@ import numpy as np
 from scipy import ndimage
 
 from . import ocr
+from .screens import SCREENS
 
 EDIT_MODE_BAR = (120, 0, 120)   # Common/Source/UiEdit/Look.cpp: the bar colour while edit mode is on
 
@@ -79,6 +80,44 @@ def tap_text(dev, caption, until=None, timeout=30, tries=3, until_gone=False):
                 raise
 
 
+# ---- fixed positions -------------------------------------------------------------------------------------
+def on_screen(dev, screen, timeout=30):
+    """Waits until the named screen (lktest/screens.py) is shown, identified by its own text."""
+    check = SCREENS[screen]["check"]
+    if check is None:
+        return wait_map(dev, timeout=timeout)
+    return wait_for(dev, check, timeout=timeout, label=screen)
+
+
+def _shown(dev, screen, timeout):
+    try:
+        on_screen(dev, screen, timeout=timeout)
+        return True
+    except NotOnScreen:
+        return False
+
+
+def press(dev, screen, button, then=None, tries=3):
+    """Taps a button at its calibrated position, after checking that its screen is the one shown. With then,
+    waits for that next screen and taps again (up to tries) while it has not appeared: a tap that lands while
+    a dialog is still opening can be lost."""
+    x, y = SCREENS[screen]["buttons"][button]
+    check = SCREENS[screen]["check"]
+    for attempt in range(tries):
+        seen = _last_seen.get(check) if check else None
+        fresh = seen and seen[0] > _last_tap[0] and time.time() - seen[0] < 7
+        if not (fresh and attempt == 0):
+            on_screen(dev, screen)
+        _tap(dev, (x, y))
+        if then is None:
+            return
+        if _shown(dev, then, timeout=6):
+            return
+        if not _shown(dev, screen, timeout=3):
+            raise NotOnScreen(f"after {button!r} on {screen!r}: neither {then!r} nor {screen!r} is shown")
+    raise NotOnScreen(f"{button!r} on {screen!r} never led to {then!r}")
+
+
 # ---- start ------------------------------------------------------------------------------------------
 def wait_splash(dev, timeout=240):
     """The start screen with PROFILE / EXIT / FLY / SIM (first start copies the data files first)."""
@@ -140,9 +179,7 @@ def wait_map(dev, timeout=120):
         if menu_icon(image):
             return image
         if ocr.find(image, "Welcome to LK8000"):
-            close = ocr.find(image, "Close", exact=True)
-            if close:
-                _tap(dev, close.center)
+            _tap(dev, SCREENS["welcome"]["buttons"]["Close"])
         time.sleep(2)
     raise NotOnScreen(f"map screen (menu icon) not shown; bar={bottom_bar(image)}; read: {ocr.all_text(image)[:300]!r}")
 
@@ -150,28 +187,19 @@ def wait_map(dev, timeout=120):
 def enter_sim(dev):
     """From the start screen into simulator mode, on the map."""
     wait_splash(dev)
-    for _ in range(3):
-        tap_text(dev, "SIM")
-        try:
-            return wait_map(dev, timeout=60)
-        except NotOnScreen:
-            if ocr.find(dev.screenshot("still splash"), "SIM") is None:
-                raise
+    press(dev, "splash", "SIM", then="map")
+    return wait_map(dev, timeout=60)
+
+
+def enter_fly(dev):
+    wait_splash(dev)
+    press(dev, "splash", "FLY", then="map")
     return wait_map(dev, timeout=60)
 
 
 def open_menu(dev):
-    for _ in range(3):
-        icon = menu_icon(dev.screenshot("before menu"))
-        if icon is None:
-            raise NotOnScreen("menu icon not found")
-        _tap(dev, icon)
-        try:
-            wait_for(dev, "Config", timeout=10)
-            return
-        except NotOnScreen:
-            pass
-    raise NotOnScreen("menu did not open")
+    wait_map(dev, timeout=60)
+    press(dev, "map", "menu", then="menu")
 
 
 def _again_from_the_map(steps, dev, tries=3):
@@ -195,8 +223,8 @@ def open_config2(dev):
 
 def _open_config2(dev):
     open_menu(dev)
-    tap_text(dev, "Config", until="Config 1/3")
-    tap_text(dev, "Config 1/3", until="LK8000 Setup")
+    press(dev, "menu", "Config", then="config1")
+    press(dev, "config1", "Config 1/3", then="config2")
 
 
 def open_soar_panel(dev):
@@ -206,27 +234,19 @@ def open_soar_panel(dev):
 
 def _open_soar_panel(dev):
     _open_config2(dev)
-    tap_text(dev, "LK8000 Setup", until="Pilot Setup")
-    tap_text(dev, "Pilot Setup", until="Tracking Profile")
-    image = dev.screenshot("pilot setup")
-    row = ocr.find(image, "Soar Studio:")
+    press(dev, "config2", "LK8000 Setup", then="setup")
+    press(dev, "setup", "Pilot Setup", then="pilot")
+    # the profile list varies: the Soar Studio row (shown once paired) is found by its text
+    row = ocr.find(dev.screenshot("pilot setup"), "Soar Studio:")
     if row is not None:
         _tap(dev, row.center)
-        wait_for(dev, "Server", timeout=15)
+        on_screen(dev, "soar", timeout=15)
         return
-    add = ocr.buttons_right_of(image, "Tracking Profile")
-    if not add:
-        raise NotOnScreen("add button beside 'Tracking Profile' not found")
-    for _ in range(3):
-        _tap(dev, add[0].center)
-        try:
-            wait_for(dev, "Tracking type", timeout=10)
-            break
-        except NotOnScreen:
-            pass
-    tap_text(dev, "none", until="Select")
-    tap_text(dev, "Soar Studio", until=None)
-    tap_text(dev, "Select", until="Connect")
+    press(dev, "pilot", "add", then="tracking")
+    press(dev, "tracking", "type", then="tracking_types")
+    item = wait_for(dev, "Soar Studio", timeout=15)
+    _tap(dev, item.center)
+    press(dev, "tracking_types", "Select", then="soar")
 
 
 def close_dialogs(dev, limit=6):

@@ -64,7 +64,7 @@ jobs:
           api-level: ${{ matrix.api }}
           arch: x86_64
           target: google_apis
-          profile: pixel_6
+          profile: pixel_6   # 1080x2400, 420 dpi: the resolution of the calibrated button positions
           disk-size: 8G
           ram-size: 3072M
           emulator-options: -no-window -gpu swiftshader_indirect -no-audio -no-boot-anim -no-snapshot -camera-back none -camera-front none

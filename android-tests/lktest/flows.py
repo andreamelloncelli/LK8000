@@ -20,7 +20,7 @@ def pair(dev, approve=True):
     """Map > Soar Studio panel > Connect; the fake server approves (or refuses) the code.
     Returns the user code shown. Leaves the panel open."""
     lk.open_soar_panel(dev)
-    lk.tap_text(dev, "Connect", until="Confirm this code")
+    lk.press(dev, "soar", "Connect", then="soar_code")
     grant = fake.wait_pending_grant()
     if approve:
         fake.approve(grant["user_code"])

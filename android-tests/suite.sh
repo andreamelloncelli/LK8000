@@ -94,7 +94,12 @@ for i in $(seq 1 30); do
   sleep 1
 done
 
-# 5. tests
+# 5. tests, at the one resolution the button positions were calibrated for (lktest/screens.py)
+adb shell wm size 1080x2400
+adb shell wm density 420
+if ! adb shell wm size | grep -q 1080x2400 || ! adb shell wm density | grep -q 420; then
+  log "screen is not 1080x2400 at 420 dpi: the calibrated positions would be wrong"; exit 2
+fi
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0

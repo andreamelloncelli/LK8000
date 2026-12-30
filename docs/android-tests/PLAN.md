@@ -245,3 +245,12 @@ Only recent Android is tested (API 35). Android 6 (API 23) is out of scope: its 
 workflow, with the workarounds it needed. Order of work: the core tests green and stable first (first start,
 permissions, foreground service, isolation, Soar Studio pairing, upload and network drop), then the others
 one at a time, then the full suite three times in a row.
+
+## Decision (maintainer, 2026-12-30, 08:33)
+
+At one screen resolution LK8000's buttons are always in the same places, so the tests may tap them by
+position. The emulator runs at one fixed resolution and density (1080x2400, 420 dpi); one file
+(`android-tests/lktest/screens.py`) maps, per screen, button names to positions calibrated once from a
+screenshot; before each tap the expected screen is recognised by its text, so a moved layout fails clearly.
+OCR remains only where positions vary (lists, the Soar Studio row, bottom-bar boxes). Waits stay on
+conditions.

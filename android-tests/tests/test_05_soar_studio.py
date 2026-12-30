@@ -33,14 +33,14 @@ def test_pairing_with_code_qr_and_open_link(app, tmp_path):
     dev = app
     flows.start_to_map(dev)
     lk.open_soar_panel(dev)
-    lk.tap_text(dev, "Connect", until="Confirm this code")
+    lk.press(dev, "soar", "Connect", then="soar_code")
     grant = fake.wait_pending_grant()
     expected_link = f"{fake.ORIGIN}/#/device?code={grant['user_code']}"
     image = dev.screenshot("code and qr")
     assert ocr.find(image, grant["user_code"]) is not None, "the code is not shown"
     assert _decode_qr(image, tmp_path / "qr.png") == expected_link
     dev.logcat_clear()
-    lk.tap_text(dev, "Open link")
+    lk.press(dev, "soar_code", "Open link")
     end = time.time() + 20
     seen = ""
     while time.time() < end:
@@ -110,15 +110,14 @@ def test_network_drop_mid_upload_then_sent_once(paired, tmp_path):
     written = flows.push_flight(dev, tmp_path, "2026-01-01-XLK-T01-02.IGC", data)
     fake.fault("drop_upload", count=1, after_bytes=20000)
     flows.wait_settled(written)
-    lk.tap_text(dev, "Send flights")
+    lk.press(dev, "soar", "Send flights")
     fake.wait_log(lambda e: e["path"] == "/api/v1/flights" and e.get("status") == "dropped", timeout=120,
                   what="first, cut upload")
     assert sha not in fake.flights()
     assert dev.pid() is not None
     end = time.time() + 300
     while time.time() < end and sha not in fake.flights():
-        if ocr.find(dev.screenshot("panel"), "Send flights"):
-            lk.tap_text(dev, "Send flights")
+        lk.press(dev, "soar", "Send flights")
         time.sleep(10)
     assert sha in fake.flights(), "the flight was never sent again"
     uploads = [e for e in fake.log() if e["path"] == "/api/v1/flights" and e.get("sha256") == sha]
@@ -137,7 +136,7 @@ def test_no_network_then_network_back(paired, tmp_path):
     before = count()
     dev.sh("svc wifi disable; svc data disable")
     try:
-        lk.tap_text(dev, "Send flights")
+        lk.press(dev, "soar", "Send flights")
         end = time.time() + 90  # the app tries, fails and writes its sync log
         while time.time() < end and count() <= before:
             time.sleep(2)
@@ -148,8 +147,7 @@ def test_no_network_then_network_back(paired, tmp_path):
         dev.sh("svc wifi enable; svc data enable")
     end = time.time() + 240
     while time.time() < end and sha not in fake.flights():
-        if ocr.find(dev.screenshot("panel"), "Send flights"):
-            lk.tap_text(dev, "Send flights")
+        lk.press(dev, "soar", "Send flights")
         time.sleep(10)
     assert sha in fake.flights()
 
@@ -161,7 +159,7 @@ def test_expired_access_token_is_refreshed_and_saved(paired, tmp_path):
     data, sha = flows.make_igc(seed=int(time.time()) + 3)
     written = flows.push_flight(dev, tmp_path, "2026-01-01-XLK-T01-04.IGC", data)
     flows.wait_settled(written)
-    lk.tap_text(dev, "Send flights")
+    lk.press(dev, "soar", "Send flights")
     fake.wait_log(lambda e: e["path"] == "/api/v1/flights" and e.get("status") == 201 and e.get("sha256") == sha,
                   timeout=180, what="upload after refresh")
     grants = [e.get("grant_type") for e in fake.log() if e["path"] == "/api/v1/device/token"]

@@ -39,9 +39,7 @@ class Flight(threading.Thread):
 def flying(app):
     dev = app
     dev.start()
-    lk.wait_splash(dev)
-    lk.tap_text(dev, "FLY")
-    lk.wait_map(dev, timeout=90)
+    lk.enter_fly(dev)
     flows.pair(dev)
     lk.close_dialogs(dev)
     lk.wait_map(dev)

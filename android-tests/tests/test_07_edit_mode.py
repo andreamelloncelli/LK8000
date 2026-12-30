@@ -17,7 +17,7 @@ def edit_mode_on(app):
     dev.start()
     lk.enter_sim(dev)
     lk.open_config2(dev)
-    lk.tap_text(dev, "Edit mode")
+    lk.press(dev, "config2", "Edit mode")
     end_image = lk.wait_map(dev, timeout=30)
     # the "Edit mode on" message takes the next touch to close itself: wait until it has gone
     lk.wait_for(dev, "Edit mode on", timeout=30, gone=True)

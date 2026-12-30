@@ -1,0 +1,36 @@
+# Where LK8000's buttons are, per screen, at the one resolution the suite runs at (1080x2400, 420 dpi, the
+# emulator's pixel_6 profile; suite.sh sets and checks it). LK8000 lays out its screens from the resolution,
+# so a button is always in the same place. Positions were read once from screenshots of a CI run (OCR of the
+# captions, 2026-12-30). Before every tap the screen is identified by its own text, so a layout that moved
+# fails with "not on screen" instead of a blind tap.
+#
+# Each screen: "check" is text that must be readable on it; "buttons" maps a button name to its centre.
+# To recalibrate: run the suite with LK_SHOTS_ALWAYS=1, open the screenshots in out/shots, and read the
+# centres again (lktest.ocr.find(image, caption).center gives them).
+
+RESOLUTION = (1080, 2400)
+DENSITY = 420
+
+SCREENS = {
+    "splash": {"check": "SIM", "buttons": {
+        "PROFILE": (270, 2055), "EXIT": (804, 2055), "FLY": (270, 2257), "SIM": (804, 2257)}},
+    "welcome": {"check": "Welcome to LK8000", "buttons": {"Close": (538, 475)}},
+    # the map is identified by the shape of its menu icon (lk.menu_icon), not by text
+    "map": {"check": None, "buttons": {"menu": (1021, 2261)}},
+    "menu": {"check": "Config", "buttons": {
+        "Nav": (134, 2276), "Info": (404, 2276), "Config": (674, 2276), "Display": (944, 2276)}},
+    "config1": {"check": "Config 1/3", "buttons": {"Config 1/3": (674, 2276)}},
+    "config2": {"check": "LK8000 Setup", "buttons": {
+        "Edit mode": (134, 218), "LK8000 Setup": (945, 566), "Config 2/3": (674, 2276)}},
+    "setup": {"check": "Pilot Setup", "buttons": {"System Setup": (944, 567), "Pilot Setup": (134, 2276)}},
+    "pilot": {"check": "Pilot configuration", "buttons": {
+        "add": (822, 452), "edit": (921, 452), "delete": (1020, 452), "Close": (243, 1483)}},
+    "tracking": {"check": "Tracking type", "buttons": {"Close": (538, 301), "type": (760, 424)}},
+    # the list of tracking types: its items are found by OCR (a list), the buttons are fixed
+    "tracking_types": {"check": "Select", "buttons": {"Select": (179, 282), "Cancel": (538, 282)}},
+    "soar": {"check": "Links this device", "buttons": {
+        "Close": (538, 301), "Connect": (540, 1041), "Disconnect": (540, 1041),
+        "Open link": (894, 1041), "Send flights": (894, 1041)}},
+    # the same panel while a code waits for confirmation on the website
+    "soar_code": {"check": "Confirm this code", "buttons": {"Close": (538, 301), "Open link": (894, 1041)}},
+}
