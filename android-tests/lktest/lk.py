@@ -184,17 +184,27 @@ def wait_map(dev, timeout=120):
     raise NotOnScreen(f"map screen (menu icon) not shown; bar={bottom_bar(image)}; read: {ocr.all_text(image)[:300]!r}")
 
 
+def _start(dev, button):
+    """Start screen > FLY or SIM > map. Loading after the tap can take a while (maps, terrain, the first-start
+    welcome page): the tap is repeated only while the start screen is still shown."""
+    wait_splash(dev)
+    for _ in range(3):
+        press(dev, "splash", button)
+        try:
+            return wait_map(dev, timeout=90)
+        except NotOnScreen:
+            if not _shown(dev, "splash", timeout=3):
+                raise
+    return wait_map(dev, timeout=90)
+
+
 def enter_sim(dev):
     """From the start screen into simulator mode, on the map."""
-    wait_splash(dev)
-    press(dev, "splash", "SIM", then="map")
-    return wait_map(dev, timeout=60)
+    return _start(dev, "SIM")
 
 
 def enter_fly(dev):
-    wait_splash(dev)
-    press(dev, "splash", "FLY", then="map")
-    return wait_map(dev, timeout=60)
+    return _start(dev, "FLY")
 
 
 def open_menu(dev):
