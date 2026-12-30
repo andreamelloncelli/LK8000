@@ -149,11 +149,20 @@ def test_no_network_then_network_back(paired, tmp_path):
         assert dev.pid() is not None
     finally:
         dev.sh("svc wifi enable; svc data enable")
+    # the emulator's network needs a while to come back: wait until Android has validated it again
     end = time.time() + 240
+    while time.time() < end and not dev.sh("dumpsys connectivity | grep -m1 -E 'NetworkAgentInfo.*[ &]VALIDATED'").strip():
+        time.sleep(2)
+    end = time.time() + 300
     while time.time() < end and sha not in fake.flights():
         lk.press(dev, "soar", "Send flights")
-        time.sleep(10)
-    assert sha in fake.flights()
+        try:
+            fake.wait_log(lambda e: e["path"] == "/api/v1/flights" and e.get("sha256") == sha, timeout=20,
+                          what="upload after the network came back")
+        except AssertionError:
+            pass
+    assert sha in fake.flights(), "flight never sent after the network came back; panel: " + \
+        ocr.all_text(dev.screenshot("panel"))[-200:]
 
 
 def test_expired_access_token_is_refreshed_and_saved(paired, tmp_path):
