@@ -6,7 +6,7 @@ import time
 import numpy as np
 from scipy import ndimage
 
-from . import ocr
+from . import ocr, system
 from .screens import SCREENS
 
 EDIT_MODE_BAR = (120, 0, 120)   # Common/Source/UiEdit/Look.cpp: the bar colour while edit mode is on
@@ -36,6 +36,7 @@ def wait_for(dev, caption, timeout=60, label=None, gone=False):
             if hit is not None:
                 _last_seen[caption] = (shot_at, hit)
             return hit if not gone else True
+        system.dismiss_not_responding(dev)
         if time.time() > end:
             raise NotOnScreen(f"{'still' if gone else 'not'} on screen after {timeout}s: {caption!r}; "
                               f"read: {ocr.all_text(image)[:400]!r}")
@@ -183,6 +184,7 @@ def wait_map(dev, timeout=120):
         image = dev.screenshot("map")
         if menu_icon(image):
             return image
+        system.dismiss_not_responding(dev)
         title = ocr.find(image, "Welcome to LK8000")
         if title:
             cx, cy = SCREENS["welcome"]["buttons"]["Close"]

@@ -120,3 +120,15 @@ def notification_texts(dev):
     """Texts of the notifications, read from the notification service (no shade animation needed)."""
     out = dev.sh("dumpsys notification --noredact")
     return out
+
+
+def dismiss_not_responding(dev):
+    """Answers "Wait" on Android's "... isn't responding" dialog of another app (the launcher, on a slow
+    emulator), which would cover LK8000. Cheap when there is none: one dumpsys. Returns the app named."""
+    out = dev.sh("dumpsys window | grep -m1 'Application Not Responding'")
+    if "Application Not Responding" not in out:
+        return None
+    button = find(dump(dev), rid="aerr_wait")
+    if button is not None:
+        dev.tap(*center(button))
+    return out.strip()
