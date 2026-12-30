@@ -90,7 +90,9 @@ class Device:
         return False
 
     def start(self, package=PACKAGE):
-        self.sh(f"am start -W -n {package}/{ACTIVITY}", timeout=60)
+        # no -W: bringing a running singleInstance activity back can leave "am start -W" waiting; tests wait
+        # on what the screen shows instead
+        self.sh(f"am start -n {package}/{ACTIVITY}", timeout=60)
 
     def stop(self, package=PACKAGE):
         self.sh(f"am force-stop {package}")
