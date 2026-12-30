@@ -72,8 +72,9 @@ def test_long_press_reaches_edit_mode_on_every_bar_box(edit_mode_on):
     dev = edit_mode_on
     answers = {}
     for name in ("box1", "box2", "box3", "box4", "box5", "box6"):
-        lk.wait_map(dev, timeout=60)
-        answers[name] = _press_until_answered(dev, SCREENS["map"]["buttons"][name])
+        icon = lk.menu_icon(lk.wait_map(dev, timeout=60))
+        x, y = SCREENS["map"]["buttons"][name]
+        answers[name] = _press_until_answered(dev, (x, y + icon[1] - SCREENS["map"]["check_at"][1]))
         lk.close_dialogs(dev)
     missing = [name for name, answer in answers.items() if not answer]
     assert not missing, f"no edit-mode answer for {missing}; answers: {answers}"

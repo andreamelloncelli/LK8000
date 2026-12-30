@@ -106,9 +106,14 @@ def press(dev, screen, button, then=None, tries=3):
     for attempt in range(tries):
         seen = _last_seen.get(check) if check else None
         fresh = seen and seen[0] > _last_tap[0] and time.time() - seen[0] < 7
-        if not (fresh and attempt == 0):
-            on_screen(dev, screen)
-        _tap(dev, (x, y))
+        if fresh and attempt == 0:
+            found = seen[1].center
+        elif check is None:
+            found = menu_icon(on_screen(dev, screen))
+        else:
+            found = on_screen(dev, screen).center
+        dy = found[1] - SCREENS[screen]["check_at"][1]
+        _tap(dev, (x, y + dy))
         if then is None:
             return
         if _shown(dev, then, timeout=6):
@@ -178,8 +183,10 @@ def wait_map(dev, timeout=120):
         image = dev.screenshot("map")
         if menu_icon(image):
             return image
-        if ocr.find(image, "Welcome to LK8000"):
-            _tap(dev, SCREENS["welcome"]["buttons"]["Close"])
+        title = ocr.find(image, "Welcome to LK8000")
+        if title:
+            cx, cy = SCREENS["welcome"]["buttons"]["Close"]
+            _tap(dev, (cx, cy + title.center[1] - SCREENS["welcome"]["check_at"][1]))
         time.sleep(2)
     raise NotOnScreen(f"map screen (menu icon) not shown; bar={bottom_bar(image)}; read: {ocr.all_text(image)[:300]!r}")
 
