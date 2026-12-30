@@ -1,6 +1,6 @@
 # InertialWind: wind from the phone's inertial sensors
 
-Status: functional specification, version 2 (after the first independent review), not approved. No code yet.
+Status: functional specification, version 3 (after the independent functional review and the security judge), not approved. No code yet.
 Branch: feature/inertial-wind, from develop. The security specification is SECURITY.md in this folder.
 Numbers marked "provisional" come from the prototype filter and must be re-set with the three-dimensional prototype (listed in "Before approval") before the specification is approved.
 
@@ -38,18 +38,18 @@ The wind method is set in the wind dialog (which can be changed in flight) and i
 3. Wind: the estimate reaches the wind store with a quality value derived from the uncertainty (see Outputs); what the pilot sees in the wind values and the arrow is the store's average, which includes older estimates (the store weights by quality, time and altitude, over up to one hour and 1000 m). The limits of the acceptance criteria are on the module's estimate and, separately, on the wind LK8000 shows (criterion 15).
 4. Uncertainty infobox: two standard deviations of the wind vector, in the wind speed unit of the pilot, named so. Dashes when there is no estimate or another method is selected. The growing uncertainty of the Held state appears only here; the store keeps the quality of the last estimate.
 5. When a sensor is missing the pilot is told once with a short message and the method does nothing.
-6. A manual wind entry in Inertial mode behaves as with the circling method: it is the wind in use until the next published estimate replaces it.
+6. A manual wind entry in Inertial mode behaves as with the circling method: it is the wind in use until the next published estimate replaces it (the owner may prefer to hold it for a while: see Decisions). The wind dialog today writes the manual wind (quality 6) before it changes the method, and does so on every OK, also when only the method changed: the order is reversed (method first), so that an estimate published between the two cannot replace the wind the pilot has just entered.
 
 ## Inputs, with units and time
 
 1. Gyroscope: angular rate vector, rad/s, phone axes, requested at 50 Hz (a sampling period of 20 ms; today the code asks for the fastest rate and has no rate parameter, so one is added).
 2. Accelerometer: specific force vector, m/s², phone axes, same rate.
 3. Magnetic field: microtesla, phone axes, 5 Hz or more. The uncalibrated type is used when the phone has it, so that the system's own calibration cannot jump in flight; otherwise the calibrated type, and an accuracy change makes the compass ignored for 10 s.
-4. GPS: ground velocity east and north, m/s, 1 Hz, with a validity flag. The time of a GPS sample is its arrival time on the monotonic clock: the phone GPS reaches the program as NMEA text and carries no sensor-clock time, and its velocity is typically 0.2 to 1 s old. The module estimates this latency, within 0 to 1.5 s.
+4. GPS: ground velocity east and north, m/s, 1 Hz, with a validity flag. A GPS sample is used once, when its fix is new (the GPS time advances; the call of the module sits after the existing check that stops the calculations when the time has not advanced, because the calculation loop also runs for the vario and the map). Its time is the time of the calculation cycle that first sees it: the phone GPS reaches the program as NMEA text with no sensor-clock time and no arrival time is kept today, and its velocity is typically 0.2 to 1 s old. The module estimates the latency, within 0 to 1.5 s, which includes the jitter of the cycle.
 5. Airspeed, optional: true airspeed in m/s from an instrument. LK8000 carries no uncertainty for it, so the module uses a constant (0.5 m/s plus a scale-error state of 5%). Absent for the phone alone.
 6. The phone is fixed in the cockpit in any orientation; no alignment with the glider is asked.
 
-Sensor events carry the sensor clock (monotonic, nanoseconds). GPS and instrument samples carry the arrival time on the same clock.
+Sensor events carry the sensor clock in nanoseconds, which does not necessarily share its origin with the program's monotonic clock (on many phones it counts time in suspend). At each sensor callback the module measures the offset between the two clocks (arrival time minus event time, minimum over a window); an offset that drifts or jumps is a fault, handled as a gap. Order is checked per sensor, since the three sensors are delivered interleaved. Sensor samples that overflow the module's buffer are a gap, never silently dropped.
 
 ## Outputs
 
@@ -58,7 +58,8 @@ Sensor events carry the sensor clock (monotonic, nanoseconds). GPS and instrumen
 3. State: Off, Initializing, Valid, Held, Unavailable.
 4. For diagnosis: estimated airspeed, heading, GPS latency, compass terms.
 
-Publishing to the wind store: only in state Valid, at most once every 5 s while turning and once at the end of each turn. Quality from the uncertainty: at most 0.5 m/s is quality 5, 1.0 is 4, 1.5 is 3, 2.0 is 2; above 2.0 nothing is published. Quality 6 (which the store takes as a manual override and which erases the older measurements) is never used. The module's plausibility limit is the store's: an estimate of 30 m/s or more is rejected.
+Publishing to the wind store: only in state Valid, at most once every 5 s (counted on the monotonic clock) while turning and once at the end of each turn. The module calls the store's slot_newEstimate with the calculation loop's local copies, under the flight-data lock and in the same critical section that re-reads the wind method; it never calls SetWindEstimate (its default quality is 6 and it writes the global data that the calculation thread overwrites at the end of the cycle). Quality is an integer from 1 to 5, from the uncertainty: at most 0.5 m/s is 5, 1.0 is 4, 1.5 is 3, 2.0 is 2, above 2.0 nothing is published. Quality 6 (which the store takes as a manual override) is never used. The store gives no protection: it takes any measurement into its average (a negative quality becomes a huge weight; only an average of 30 m/s or more is not copied to the wind in use). The module's own check is the only gate: finite components and a speed below 30 m/s, immediately before the call.
+Confirmation: an estimate that differs from the wind in use by more than 3 m/s is published only after three consecutive estimates agree with it (nothing is published meanwhile), and nothing is published in the cycle in which the consistency check fails. The store cannot withdraw a measurement (a wrong one published just before leaving a thermal keeps most of its weight for the glide), so the rule is a confirmation, not a correction afterwards; whether a store function that withdraws the module's recent measurements is acceptable is a decision.
 
 ## Behaviour
 
@@ -70,8 +71,10 @@ Publishing to the wind store: only in state Valid, at most once every 5 s while 
 6. Initializing: from take-off until the glider has turned at least 90 degrees with the phone alone, or 45 degrees with an instrument airspeed. Turns in the first 120 s after take-off (on tow) are not counted.
 7. Valid: the angle of turn above is a minimum, not a rule: the state becomes Valid, and the wind is published, only when the declared uncertainty is at most 1.0 m/s (provisional; a decision of the owner) and the turn minimum is met.
 8. Held: when there is no valid estimate, or in straight flight, the last estimate stays in the module and its uncertainty grows: provisionally 0.5 m/s per minute and 1 m/s per 100 m of altitude change. With an instrument airspeed the filter keeps estimating in straight flight; the state is still Held, the wind is not published.
+8a. Instrument airspeed that is wrong but plausible (an offset, IAS sent as TAS, a unit error, a slow ramp, a value that stays after the instrument disconnects: the program never expires it): in a turn the instrument's airspeed must agree with the airspeed that the turn itself gives, within a fixed bound, otherwise the instrument is distrusted for a fixed time (60 s, no flapping) and the module continues as phone alone with the phone-alone turn minimum. An airspeed not refreshed for 3 s is absent. A single bad sample is dropped and counted; it never counts against the filter.
 9. Reset: take-off and landing reset the module's state; the wind in use and the store are not touched. Nothing invented is ever published: with no valid estimate the wind stays as it was.
 10. Wind faster than 30 m/s is rejected.
+10a. Wind of 30 m/s or more is rejected and counted, the wind in use stays at the older, lower value: a pilot in a wave can meet it, so the owner decides whether the limit rises with the store's and whether a visible state "wind above limit" is shown.
 11. Wind that changes with altitude and with time is not modelled: the module must say so by a larger uncertainty, not hide it.
 12. An airspeed that changes around the circle (pilot or thermal, once per turn) causes a wind error of about half its amplitude, as in the circling method; the module does not claim to remove it.
 
@@ -83,7 +86,10 @@ Publishing to the wind store: only in state Valid, at most once every 5 s while 
 4. Timestamps backwards or repeated: the sample is dropped. A gap in the sensors longer than 2 s: heading no longer trusted until the GPS and, if level, the compass bring it back.
 5. GPS invalid or frozen: ignored; Held; resumes. A GPS speed jump above 40 m/s in one second is rejected; smaller outliers are handled by the statistical gate of the filter.
 6. Magnetic disturbance that changes the direction of the field and not its size is not seen by a size check: the consistency of the compass with the gyroscope heading is the check.
-7. Replay and simulator: idle (the zig-zag method is today idle in replay only).
+7. Replay and simulator: idle (the zig-zag method is today idle in replay only; with real phone sensors and a simulated GPS the module would give a confident wrong wind, so the simulator is added).
+7a. Two ports both set to Internal Inertial: the first is used, the second reports Unavailable. The device changed in flight, or the application paused: the module's buffer and state belong to the module, not to the port, and a gap rule applies after a resume (the owner decides whether to release the sensors on pause: see Decisions).
+7b. A gyroscope or accelerometer stuck at a constant or at zero (the phone's sensors-off switch, a driver fault) while the GPS turns: no Valid estimate; Held or Unavailable.
+7c. Messages to the pilot (reset, sensor missing): at most one per cause every 5 minutes, so a reset loop cannot flood the cockpit.
 8. The phone moves in the cockpit (a step of 20 degrees of yaw or 15 of tilt): the uncertainty rises and the estimate recovers within 60 s.
 9. Uncoordinated turn (5 degrees of sideslip in the turn): a small, constant shift is accepted and shown in the uncertainty.
 
@@ -116,8 +122,12 @@ Each becomes at least one test. Limits are provisional until the three-dimension
 17. Garbage: a million random, infinite, missing or out-of-range samples, in any order: no crash, no non-finite output, the uncertainty finite and positive.
 18. Timestamps backwards, repeated or with a gap longer than 2 s, and a GPS spike of 100 m/s: handled as in the edge cases; the wind stays within 1 m/s of what it was.
 19. Take-off and landing reset the module's state, do not touch the wind in use or the store. Turns in the first 120 s after take-off are not counted.
-20. The six combinations of the two switches: each does what the list above says, in a test of the logic that decides (Java-side subscription is checked by an instrumented test or by the logged list of subscriptions).
-21. Integration: stored profiles with the existing values 0 to 4 read as before; value 5 on a platform or version that does not know it falls back to circling; the existing tests give the same results; the module costs less than 200 microseconds per sample on the test machine, and on a real phone the battery and the load with the module on are measured and written in the pull request.
+19a. Instrument airspeed wrong but plausible: a constant offset of 5 m/s, IAS sent as TAS at 2000 m, a unit error (knots read as m/s), a ramp of 0.1 m/s per second, a value frozen after disconnection: in each case the instrument is distrusted within 60 s and the wind error stays within the phone-alone limits, or the declared uncertainty covers it.
+19b. Poisoned estimate: one estimate wrong by 10 m/s injected at quality 5, then correct ones, also when the turn ends right after the wrong one: the confirmation rule keeps it out, and the wind LK8000 shows stays within 1 m/s.
+19c. Overflow and stuck sensors: a stall of the calculation loop for 5 s with the sensors running is a gap (the heading is not trusted afterwards until recovered); sensors stuck at zero or at a constant never give a Valid estimate.
+19d. Clock offsets between the sensor clock and the program's clock of 0, 1 hour and a jump: handled as specified.
+20. The six combinations of the two switches, and the cases of edge cases 7 and 7a: each does what the list above says, in a test of the logic that decides (Java-side subscription is checked by an instrumented test or by the logged list of subscriptions).
+21. Integration: stored profiles with the existing values 0 to 4 read as before; a stored wind method outside 0 to 5 (for example -1, 6, 99 or text) is replaced by circling at load (today the value is read unchecked); an LK8000 older than this one, reading a profile saved with value 5, computes no automatic wind at all (no branch matches), which the release notes say; the existing tests give the same results; the module costs less than 200 microseconds per sample on the test machine, and on a real phone the battery and the load with the module on are measured and written in the pull request.
 
 ## Testing
 
@@ -136,6 +146,12 @@ This is the real list, so that the size of the change to shared code is approved
 6. NonGPSSensors.java: a sampling rate parameter (20 ms), the new sensors in the list of those subscribed, the uncalibrated magnetic type.
 7. InternalSensors.cpp: write the empty functions that receive the rotation and the magnetic field; raw samples for the module in addition to the existing acceleration path, which averages over one second.
 8. The device structure: callbacks for rotation and magnetic field, next to the acceleration one.
+8a. The wind dialog: the method is changed before the manual wind is written, and the manual wind is written only when the pilot changed it.
+8b. LKProfileLoad.cpp: a range check on the wind method at load (0 to 5, otherwise circling).
+8c. The call of the module sits in the calculation loop after the check on the GPS time; it publishes with slot_newEstimate on the loop's local copies (as Turning.cpp 376 does for slot_Altitude), under the flight-data lock, re-reading the method in the same critical section.
+8d. The three new native callbacks take no lock: they push into a fixed buffer owned by the module (static lifetime, not by the port or the device descriptor, which are destroyed when the device changes); an atomic flag says whether the module is active. The existing acceleration path, which takes the communication lock, stays as it is.
+8e. NonGPSSensors.java: the sampling period is a parameter per sensor (the pressure sensor keeps its rate), and the field identifier needed by the callbacks is cached.
+8f. A standalone test program for the core, built three times (address and undefined behaviour sanitizers, thread sanitizer, plain), and a continuous-integration job that fails the pull request. Today the unit tests are compiled into the application in debug and test builds and run at every start, also on the phone; there is no sanitizer anywhere and no job runs the tests. The long tests (stress, many seeds) stay outside the tests that run at start.
 9. Side effect to avoid: subscribing the accelerometer makes the phone's acceleration available, which changes the source of the load factor (DoCalculationsGLoad.cpp, Heading.cpp, AverageClimbRate.cpp) and may switch on the acceleration drawing. The module reads the raw samples without feeding them to those parts, so that nothing visible changes; a test checks it.
 10. The calculation loop: one call, active only in this method. The infobox tables. Everything else is new files in this folder.
 
@@ -149,6 +165,14 @@ This is the real list, so that the size of the change to shared code is approved
 6. The infobox shows two standard deviations (recommended) or one.
 7. An instrument that sends its own heading: ignore it (recommended for the first version).
 8. Names: the method, the device entry.
+
+9. Wind of 30 m/s or more (wave flying): reject with a visible state, or raise the limit together with the store's.
+10. Manual wind entered in Inertial mode: replaced by the next estimate (as with circling) or held for a time.
+11. The stale wind in the glide: whether the uncertainty infobox is enough, or the Held state must change how the wind itself is shown (a change to the arrow and the wind infoboxes, outside this specification).
+12. The sensors when the application is paused in flight (a call, another application): keep estimating (battery) or release (the estimate is lost each time).
+13. A change to the wind store (a function that withdraws the module's recent measurements) is acceptable, or the module stays outside shared code and uses only the confirmation rule.
+14. A hostile instrument that supplies both the GPS and the airspeed can lie consistently and no check in the module sees it: accepted as a stated residual risk (it already controls the position), or the phone's GPS is required for this method.
+15. A separate test program and a CI job are new to this repository: acceptable for the upstream maintainers.
 
 ## Before approval
 
