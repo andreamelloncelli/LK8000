@@ -50,8 +50,12 @@ def test_pairing_with_code_qr_and_open_link(app, tmp_path):
             break
         time.sleep(1)
     assert "android.intent.action.VIEW" in seen and "10.0.2.2" in seen, f"no browser intent with the link: {seen!r}"
-    # back to LK8000 (singleInstance: brought to front), then the website approves
+    # back to LK8000: the browser (on a fresh emulator Chrome stops on its first-run pages) is closed, and
+    # LK8000 (singleInstance) comes back to the front with its pairing panel
+    for browser in ("com.android.chrome", "org.chromium.webview_shell", "com.android.browser"):
+        dev.sh(f"am force-stop {browser}")
     dev.start()
+    lk.on_screen(dev, "soar_code", timeout=60)
     fake.approve(grant["user_code"])
     lk.wait_for(dev, "Connected to pilot-01", timeout=90)
     paths = [e["path"] for e in fake.log()]
