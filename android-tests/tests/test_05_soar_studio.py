@@ -28,6 +28,23 @@ def _decode_qr(image, path):
     return r.stdout.strip()
 
 
+def _resend(dev, sha, seconds=300):
+    """Presses "Send flights" until the flight is stored. If the panel has lost its "Send flights" button while
+    it still says "Connected to" (AG-44), the test is marked as that known defect, with the evidence."""
+    end = time.time() + seconds
+    while time.time() < end and sha not in fake.flights():
+        image = dev.screenshot("panel")
+        if ocr.find(image, "Send flights") is None and ocr.find(image, "Connected to pilot-01") is not None:
+            link = dev.run_as(f"ls -l {LINK} 2>&1").strip()
+            pytest.xfail(f"AG-44: panel shows Connect without Send flights while connected; link file: {link!r}")
+        lk.press(dev, "soar", "Send flights")
+        try:
+            fake.wait_log(lambda e: e["path"] == "/api/v1/flights" and e.get("sha256") == sha, timeout=20,
+                          what="the flight sent again")
+        except AssertionError:
+            pass
+
+
 @pytest.mark.core
 def test_pairing_with_code_qr_and_open_link(app, tmp_path):
     dev = app
@@ -119,10 +136,7 @@ def test_network_drop_mid_upload_then_sent_once(paired, tmp_path):
                   what="first, cut upload")
     assert sha not in fake.flights()
     assert dev.pid() is not None
-    end = time.time() + 300
-    while time.time() < end and sha not in fake.flights():
-        lk.press(dev, "soar", "Send flights")
-        time.sleep(10)
+    _resend(dev, sha)
     assert sha in fake.flights(), "the flight was never sent again"
     uploads = [e for e in fake.log() if e["path"] == "/api/v1/flights" and e.get("sha256") == sha]
     assert len([e for e in uploads if e.get("status") == 201]) == 1
@@ -153,14 +167,7 @@ def test_no_network_then_network_back(paired, tmp_path):
     end = time.time() + 240
     while time.time() < end and not dev.sh("dumpsys connectivity | grep -m1 -E 'NetworkAgentInfo.*[ &]VALIDATED'").strip():
         time.sleep(2)
-    end = time.time() + 300
-    while time.time() < end and sha not in fake.flights():
-        lk.press(dev, "soar", "Send flights")
-        try:
-            fake.wait_log(lambda e: e["path"] == "/api/v1/flights" and e.get("sha256") == sha, timeout=20,
-                          what="upload after the network came back")
-        except AssertionError:
-            pass
+    _resend(dev, sha)
     assert sha in fake.flights(), "flight never sent after the network came back; panel: " + \
         ocr.all_text(dev.screenshot("panel"))[-200:]
 

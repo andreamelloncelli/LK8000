@@ -86,6 +86,11 @@ def answer_permissions(dev, allow=True, timeout=90, only=None, first_within=60):
         if last is not None and time.time() - last > 8:
             break
         nodes = dump(dev)
+        wait = find(nodes, rid="aerr_wait")
+        if wait is not None:   # another app's "not responding" dialog over the permission dialog
+            dev.tap(*center(wait))
+            time.sleep(1)
+            continue
         if nodes and permission_dialog(nodes):
             message = " ".join(n.get("text", "") for n in nodes
                                if n.get("resource-id", "").endswith(("permission_message", "permission_title")))
@@ -125,8 +130,8 @@ def notification_texts(dev):
 def dismiss_not_responding(dev):
     """Answers "Wait" on Android's "... isn't responding" dialog of another app (the launcher, on a slow
     emulator), which would cover LK8000. Cheap when there is none: one dumpsys. Returns the app named."""
-    out = dev.sh("dumpsys window | grep -m1 'Application Not Responding'")
-    if "Application Not Responding" not in out:
+    out = dev.sh("dumpsys window | grep -m1 -i 'not responding'")
+    if not out.strip():
         return None
     button = find(dump(dev), rid="aerr_wait")
     if button is not None:
