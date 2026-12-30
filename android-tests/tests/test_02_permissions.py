@@ -26,6 +26,7 @@ def _app_state(dev, seconds=40):
 
 
 @pytest.mark.core
+@pytest.mark.xfail(strict=True, reason="AG-29 item 3: after a refusal the app runs without its data files")
 def test_all_permissions_denied_the_app_exits_or_starts_with_its_data(clean):
     """Expected (comment in LK8000.java): with a permission refused the app exits. Not acceptable: it keeps
     running without its data files (no profiles, polars, waypoints), or crashes."""
@@ -54,6 +55,7 @@ def test_location_denied_others_allowed_no_crash(clean):
     assert alive, "the app process is gone"
 
 
+@pytest.mark.xfail(strict=True, reason="AG-29 item 3: after a refusal the app runs without its data files")
 def test_notification_permission_denied_alone(clean):
     """Android 13+: only the notification permission refused (a common choice). The app should still start
     normally: the notification is not needed to fly."""

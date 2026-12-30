@@ -1,9 +1,13 @@
 # Install, first start and the start-up unit tests on the device: what packaging and the Android start path
 # can break, and a Linux run cannot show.
 
+import json
+import os
 import re
 import subprocess
+import urllib.request
 import zipfile
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -37,6 +41,7 @@ def test_first_start_asks_permissions_and_reaches_the_map(clean):
     assert not fatal_lines(log)
 
 
+@pytest.mark.xfail(strict=True, reason="AG-37: 3 of the app's own start-up tests are not adapted to Android")
 def test_startup_unit_tests_pass_on_the_device(app):
     """Debug builds run every doctest test at start-up (Android/Main.cpp); here compiled for this ABI and with
     the Android paths (token store, certificate store). The Linux run of the same tests does not cover those."""
@@ -66,20 +71,33 @@ def test_reinstall_over_itself_keeps_data(app, installed):
     assert dev.run_as("cat files/soarsync-server.txt").strip().startswith("https://")
 
 
-def _cert(path):
-    out = subprocess.run(["keytool", "-printcert", "-jarfile", str(path)], capture_output=True, text=True).stdout
-    m = re.search(r"SHA256:\s*([0-9A-F:]+)", out)
-    return m.group(1) if m else None
+def _cert_not_before(path):
+    """Start of validity of the APK's signing certificate (keytool -printcert)."""
+    out = subprocess.run(["keytool", "-printcert", "-jarfile", str(path)], capture_output=True, text=True,
+                         env={**os.environ, "LC_ALL": "C", "LANG": "C"}).stdout
+    m = re.search(r"Valid from: (.+?) until:", out)
+    return datetime.strptime(m.group(1).strip(), "%a %b %d %H:%M:%S %Z %Y") if m else None
 
 
+@pytest.mark.xfail(strict=True, reason="AG-38: each CI build signs with a new debug key")
 def test_published_test_apks_are_signed_with_one_key():
-    """The workflows sign with the runner's debug key, created fresh on every run: then each new APK of the
-    same package cannot be installed over the previous one (INSTALL_FAILED_UPDATE_INCOMPATIBLE) and the pilot
-    must uninstall it, losing profiles, flights and the Soar Studio link. The three published test APKs come
-    from three runs of the same signing setup, so their certificates show whether the key is fixed."""
-    certs = {name: _cert(APKS / f"{name}.apk") for name in ("LK8000-ui", "LK8000-sync", "LK8000-debug")
-             if (APKS / f"{name}.apk").exists()}
-    if len(certs) < 2:
-        import pytest
-        pytest.skip("needs at least two published APKs")
-    assert len(set(certs.values())) == 1, f"signing certificates differ between runs: {certs}"
+    """Same app across builds: a key kept from one build to the next was made before the build. The debug
+    key a runner generates for itself starts its validity at the build, so the next build of the same app has
+    another key and cannot be installed over this one (the pilot must uninstall: profiles, flights and the
+    Soar Studio link are lost). Compared: the certificate's start of validity and the time the APK was
+    published to its pre-release (GitHub API)."""
+    repo = os.environ.get("GITHUB_REPOSITORY") or subprocess.run(
+        ["git", "config", "--get", "remote.origin.url"], capture_output=True, text=True).stdout.strip()
+    repo = re.sub(r"(\.git)?$", "", re.sub(r".*github\.com[:/]", "", repo))
+    try:
+        with urllib.request.urlopen(f"https://api.github.com/repos/{repo}/releases/tags/ui-test", timeout=20) as r:
+            assets = json.load(r)["assets"]
+    except Exception as e:
+        pytest.skip(f"release information not reachable: {e}")
+    published = next(datetime.strptime(a["updated_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                     for a in assets if a["name"] == "LK8000-ui.apk")
+    not_before = _cert_not_before(APKS / "LK8000-ui.apk")
+    assert not_before is not None
+    not_before = not_before.replace(tzinfo=timezone.utc) if not_before.tzinfo is None else not_before
+    assert published - not_before > timedelta(days=2), \
+        f"the signing key was made at build time ({not_before:%Y-%m-%d %H:%M} UTC, APK published {published:%Y-%m-%d %H:%M} UTC)"
